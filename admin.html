@@ -8,7 +8,7 @@
 <meta name="description" content="Espace de relecture d’Original : corriger et valider les fiches des successions de Montbéliard.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="styles.css?v=10">
+<link rel="stylesheet" href="styles.css?v=11">
 </head>
 <body data-mode="admin">
 <a class="evitement" href="#q">Aller à la recherche</a>
@@ -34,30 +34,17 @@
     <h1>Espace de relecture : relire et valider les fiches</h1>
     <p class="aide">Nom, prénom ou commune. L’orthographe du registre varie : la recherche accepte les graphies proches.</p>
     <p class="alerte">Vos corrections ne sont gardées que dans ce navigateur. Téléchargez-les avec « Télécharger mes corrections » et envoyez le fichier à l’équipe, sinon elles seront perdues si vous videz le navigateur ou changez d’appareil.</p>
-    <div class="champs">
-      <div class="champ champ-q">
-        <label for="q">Nom, prénom ou commune</label>
+    <div class="champ champ-q">
+      <label for="q">Nom, prénom ou commune</label>
+      <div class="champ-ligne">
         <input id="q" name="q" type="search" autocomplete="off" spellcheck="false" placeholder="ex. Ablitzer, Allenjoie">
+        <button class="bouton bouton-plein" type="submit">Chercher</button>
       </div>
-      <div class="champ">
-        <label for="de">Décès à partir de</label>
-        <input id="de" name="de" type="number" inputmode="numeric" min="1800" max="1970" placeholder="année">
-      </div>
-      <div class="champ">
-        <label for="a">jusqu’à</label>
-        <input id="a" name="a" type="number" inputmode="numeric" min="1800" max="1970" placeholder="année">
-      </div>
-      <div class="champ">
-        <label for="statut">Statut</label>
-        <select id="statut" name="statut">
-          <option value="">Tous</option>
-          <option value="a_verifier">À vérifier</option>
-          <option value="valide">Validée</option>
-          <option value="corrige">Corrigée</option>
-        </select>
-      </div>
-      <button class="bouton" type="submit">Chercher</button>
     </div>
+    <details class="affiner" open>
+      <summary id="filtres-resume">Filtres : statut, commune, métier, période, âge</summary>
+      <div id="panneau-filtres" class="panneau-filtres"></div>
+    </details>
   </form>
 
   <section id="resultats" class="resultats" aria-labelledby="titre-resultats" tabindex="-1">
@@ -121,8 +108,8 @@
   </form>
 </dialog>
 
-<script src="data/index.js?v=10" defer></script>
-<script src="data/geo.js?v=10" defer></script>
-<script src="app.js?v=10" defer></script>
+<script src="data/index.js?v=11" defer></script>
+<script src="data/geo.js?v=11" defer></script>
+<script src="app.js?v=11" defer></script>
 </body>
 </html>
