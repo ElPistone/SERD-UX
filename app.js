@@ -16,7 +16,9 @@ const CLE_CORR = "serdux-corrections";
 
 const $ = (s) => document.querySelector(s);
 const ADMIN = document.body.dataset.mode === "admin"; // la page publique ne montre ni correction ni brouillon local
-let fiches = [], resultats = [], affiches = 0, vue = "fiches";
+let fiches = [], resultats = [], affiches = 0, vue = "fiches", tri = { col: null, sens: 1 };
+const dire = (t) => { $("#message").textContent = t; };
+const ICONE_CROIX = `<svg viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M1 1l8 8M9 1l-8 8"/></svg>`;
 const corrections = {};
 const reduit = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const tactile = matchMedia("(pointer: coarse)").matches;
@@ -109,6 +111,17 @@ function chercher() {
   document.body.classList.toggle("a-requete", requete);
   document.querySelectorAll(".onglet").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.vue === vue)));
 
+  // nombre de fiches par statut dans le filtre ; un statut vide est désactivé
+  const parStatut = { a_verifier: 0, valide: 0, corrige: 0 };
+  fiches.forEach((f) => parStatut[appliquer(f).validation.statut]++);
+  [...$("#statut").options].forEach((o) => {
+    const nb = o.value ? parStatut[o.value] : fiches.length;
+    o.textContent = `${o.value ? STATUTS[o.value] : "Tous"} (${nb.toLocaleString("fr-FR")})`;
+    o.disabled = o.value !== "" && nb === 0 && o.value !== statut;
+  });
+  pastilles(p);
+  dire("");
+
   const nc = norm(commune);
   let proches = 0;
   resultats = [];
@@ -127,6 +140,7 @@ function chercher() {
     resultats.push(f);
   }
   if (q.length) resultats.sort((x, y) => x._score - y._score || x._i - y._i);
+  if (tri.col) resultats.sort((x, y) => comparer(valeurTri(x, tri.col), valeurTri(y, tri.col)) * tri.sens);
   affiches = 0;
   $("#liste").innerHTML = "";
   const n = resultats.length;
@@ -134,11 +148,57 @@ function chercher() {
   else if (q.length && proches) $("#compte").textContent = `${pluriel(n, "fiche")} : ${pluriel(n - proches, "exacte")}, ${proches} graphie${proches > 1 ? "s" : ""} proche${proches > 1 ? "s" : ""}.`;
   else $("#compte").textContent = `${pluriel(n, "fiche")}${commune ? ` à ${commune}` : ""}.`;
   if (!resultats.length) {
-    $("#liste").innerHTML = `<div class="etat"><p><strong>Aucune fiche ne correspond.</strong></p><p>Essayez un nom plus court (les premières lettres suffisent), retirez les années ou le statut.</p></div>`;
+    $("#liste").innerHTML = aucunResultat({ q, de, a, statut, commune, parStatut });
     $("#plus-zone").hidden = true;
     return;
   }
   afficherSuite();
+}
+
+// pourquoi rien ne correspond, et quoi faire
+function aucunResultat({ q, de, a, statut, commune, parStatut }) {
+  let titre = "Aucune fiche ne correspond.", texte = "Retirez un filtre ci-dessus, ou essayez un nom plus court : les premières lettres suffisent.", actions = "";
+  if (de && a && de > a) {
+    titre = `La période est inversée : ${de} vient après ${a}.`;
+    texte = "Les décès vont de la première année à la seconde.";
+    actions = `<button type="button" class="bouton" data-inverser>Chercher de ${a} à ${de}</button>`;
+  } else if (statut && !parStatut[statut]) {
+    titre = `Aucune fiche n’a encore le statut « ${STATUTS[statut]} ».`;
+    texte = "Les relecteurs n’ont pas encore validé ou corrigé de fiche. Retirez ce filtre pour voir les autres.";
+  } else if (q.length) {
+    const cherche = q.join(" ");
+    const noms = [...new Set(fiches.map((f) => f.nom).filter(Boolean))]
+      .map((nom) => [nom, levenshtein(cherche, norm(nom), 99)]).sort((x, y) => x[1] - y[1]).slice(0, 3).map(([nom]) => nom);
+    titre = `Aucun nom ne ressemble assez à « ${esc(cherche)} »${commune || de || a || statut ? " avec ces filtres" : ""}.`;
+    texte = "Les noms les plus proches dans le registre :";
+    actions = noms.map((nom) => `<button type="button" class="pastille" data-proposer="${esc(nom)}">${esc(nom)}</button>`).join("");
+  }
+  return `<div class="etat"><p><strong>${titre}</strong></p><p>${texte}</p>${actions ? `<div class="propositions">${actions}</div>` : ""}</div>`;
+}
+
+// filtres actifs, chacun retirable, et « Effacer la recherche »
+const LIBELLES = { q: "Nom", de: "À partir de", a: "Jusqu’à", statut: "Statut", commune: "Commune" };
+function pastilles(p) {
+  const actifs = Object.keys(LIBELLES).filter((k) => p.get(k));
+  const zone = $("#filtres");
+  zone.hidden = !actifs.length;
+  zone.innerHTML = actifs.map((k) => {
+    const v = k === "statut" ? STATUTS[p.get(k)] || p.get(k) : p.get(k);
+    return `<button type="button" class="pastille" data-retirer="${k}" aria-label="Retirer le filtre ${LIBELLES[k]} : ${esc(v)}">${LIBELLES[k]} : ${esc(v)} ${ICONE_CROIX}</button>`;
+  }).join("") + (actifs.length ? `<button type="button" class="lien-bouton" data-retirer="tout">Effacer la recherche</button>` : "");
+}
+
+// tri des colonnes du registre
+function valeurTri(f, col) {
+  if (col === "vue") return f.source.vue * 10000 + (f.source.ligne ?? 0);
+  if (col === "ligne") return f.source.ligne;
+  if (col === "statut") return STATUTS[f.validation.statut];
+  return col === "age" ? f.age : f[col] == null ? null : norm(f[col]);
+}
+function comparer(x, y) {
+  if (x == null || x === "") return y == null || y === "" ? 0 : 1;
+  if (y == null || y === "") return -1;
+  return typeof x === "number" ? x - y : x.localeCompare(y, "fr");
 }
 
 function afficherSuite() {
@@ -151,16 +211,22 @@ function afficherSuite() {
 }
 
 function abreger(t) {
-  return esc(t).replace(/\b(7bre|8bre|9bre|xbre|vve|id|cultr?)\b/gi, (m) => `<abbr title="${ABREV[m.toLowerCase()]}">${m}</abbr>`);
+  return esc(t).replace(/\b(7bre|8bre|9bre|xbre|vve|id|cultr?)\b/gi, (m) => `<button type="button" class="abrev" data-sens="${ABREV[m.toLowerCase()]}">${m}<span class="sr"> (${ABREV[m.toLowerCase()]})</span></button>`);
 }
 
 function valeur(f, k) {
   const v = f[k];
+  if (k === "date_deces" && !v && f.date_deces_texte) return dateCellule(f);
   if (v === null || v === undefined || v === "") return `<span class="vide">non renseigné</span>`;
   if (k === "etat_civil") return ETAT_CIVIL[v] || esc(v);
   if (k === "age") return v === 0 ? "moins d'un an" : `${v} ans`;
-  if (k === "date_deces") return `${dateLisible(v)} <span class="original">(écrit « ${abreger(f.date_deces_texte || "")} »)</span>`;
+  if (k === "date_deces") return dateCellule(f);
   return abreger(v);
+}
+
+function dateCellule(f) {
+  const ecrit = f.date_deces_texte ? `<span class="original">écrit « ${abreger(f.date_deces_texte)} »</span>` : "";
+  return `${f.date_deces ? dateLisible(f.date_deces) : `<span class="vide">date non lue</span>`}${ecrit}`;
 }
 
 function dateLisible(d) {
@@ -190,7 +256,7 @@ function carte(f) {
       <h3 id="t-${id}">${esc(nom)}${f.incertain.some((k) => k === "nom" || k === "prenoms") ? ` ${DOUTE}` : ""}</h3>
       ${badge(f)}
     </div>
-    <p class="source">Vue ${vueTxt(f.source.vue)}, ligne ${f.source.ligne ?? "sans numéro"}</p>
+    <p class="source">Page ${f.source.vue} du registre (vue ${vueTxt(f.source.vue)}), ligne ${f.source.ligne ?? "sans numéro"}</p>
     <dl>${lignes}</dl>
     <details class="brut"><summary>Transcription complète de la ligne</summary><p>${abreger(f.transcription_brute)}</p></details>
     <div class="actions">
@@ -203,15 +269,18 @@ function carte(f) {
 
 function tableau(lot, entete) {
   const lignes = lot.map((f) => `<tr>
-      <td class="num">${vueTxt(f.source.vue)}</td><td class="num">${f.source.ligne ?? ""}</td>
-      ${CHAMPS.map(([k]) => `<td${f.incertain.includes(k) ? ' class="est-incertain"' : ""}>${k === "date_deces" ? esc(f.date_deces_texte || "") : f[k] == null ? "" : k === "etat_civil" ? ETAT_CIVIL[f[k]] || esc(f[k]) : abreger(f[k])}${f.incertain.includes(k) ? DOUTE_COURT : ""}</td>`).join("")}
+      <td class="num">${f.source.vue}</td><td class="num">${f.source.ligne ?? ""}</td>
+      ${CHAMPS.map(([k]) => `<td${f.incertain.includes(k) ? ' class="est-incertain"' : ""}>${k === "date_deces" ? dateCellule(f) : f[k] == null ? "" : k === "etat_civil" ? ETAT_CIVIL[f[k]] || esc(f[k]) : abreger(f[k])}${f.incertain.includes(k) ? DOUTE_COURT : ""}</td>`).join("")}
       <td>${badge(f)}</td>
       <td><button type="button" class="lien-bouton" data-voir="${cle(f)}">Image<span class="sr"> de la vue ${f.source.vue}</span></button>${ADMIN ? `<button type="button" class="lien-bouton" data-corriger="${cle(f)}">Corriger<span class="sr"> la ligne ${f.source.ligne ?? ""} de la vue ${f.source.vue}</span></button>` : ""}</td>
     </tr>`).join("");
   if (!entete) return lignes;
   return `<div class="tableau-defile" tabindex="0" role="region" aria-label="Fiches en tableau, défilement horizontal">
-    <table><caption class="sr">Fiches du registre ; une icône signale une lecture incertaine</caption>
-    <thead><tr><th scope="col">Vue</th><th scope="col">Ligne</th>${CHAMPS.map(([, l]) => `<th scope="col">${l}</th>`).join("")}<th scope="col">Statut</th><th scope="col">Registre</th></tr></thead>
+    <table><caption class="sr">Fiches du registre ; une icône signale une lecture incertaine ; les en-têtes trient les colonnes</caption>
+    <thead><tr>${[["vue", "Page"], ["ligne", "Ligne"], ...CHAMPS, ["statut", "Statut"]].map(([k, l]) => {
+      const s = tri.col === k ? ` aria-sort="${tri.sens > 0 ? "ascending" : "descending"}"` : "";
+      return `<th scope="col"${s}><button type="button" class="tri" data-tri="${k}">${l}<svg viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 4l3-3 3 3M5 1v8"/></svg><span class="sr">, trier</span></button></th>`;
+    }).join("")}<th scope="col">Registre</th></tr></thead>
     <tbody>${lignes}</tbody></table></div>`;
 }
 
@@ -298,7 +367,27 @@ function brancher() {
     const cible = vue === "registre" ? document.querySelectorAll("#liste tbody tr")[avant]?.querySelector("button") : document.querySelectorAll(".fiche")[avant]?.querySelector("h3");
     if (cible) { cible.tabIndex = cible.tabIndex < 0 ? -1 : cible.tabIndex; cible.focus(); }
   });
+  const relancer = (p, focus) => { history.pushState(null, "", p.toString() ? "?" + p : location.pathname); chercher(); focus?.(); };
+  $("#filtres").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-retirer]");
+    if (!b) return;
+    const p = new URLSearchParams(location.search);
+    (b.dataset.retirer === "tout" ? Object.keys(LIBELLES) : [b.dataset.retirer]).forEach((k) => p.delete(k));
+    relancer(p, () => (document.querySelector("#filtres .pastille") || $("#q")).focus());
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.activeElement?.classList.contains("abrev")) document.activeElement.classList.add("ferme"); });
+  document.addEventListener("focusout", (e) => e.target.classList?.remove("ferme"));
   $("#liste").addEventListener("click", (e) => {
+    const inv = e.target.closest("[data-inverser]");
+    if (inv) { const p = new URLSearchParams(location.search), de = p.get("de"); p.set("de", p.get("a")); p.set("a", de); return relancer(p, () => $("#resultats").focus()); }
+    const prop = e.target.closest("[data-proposer]");
+    if (prop) { const p = new URLSearchParams(location.search); p.set("q", prop.dataset.proposer); return relancer(p, () => $("#resultats").focus()); }
+    const t = e.target.closest("[data-tri]");
+    if (t) {
+      tri = { col: t.dataset.tri, sens: tri.col === t.dataset.tri ? -tri.sens : 1 };
+      chercher();
+      return $(`[data-tri="${tri.col}"]`).focus();
+    }
     const voir = e.target.closest("[data-voir]");
     if (voir) return ouvrirVue(resultats.find((f) => cle(f) === voir.dataset.voir), voir);
     const corr = e.target.closest("[data-corriger]");
@@ -309,9 +398,9 @@ function brancher() {
   $("#export").addEventListener("click", exporter);
   $("#export-corr")?.addEventListener("click", () => {
     const n = Object.keys(corrections).length;
-    if (!n) { $("#compte").textContent = "Aucune correction enregistrée dans ce navigateur."; return; }
-    telecharger(new Blob([JSON.stringify(corrections, null, 1)], { type: "application/json" }), "serdux-corrections.json");
-    $("#compte").textContent = `${n} correction${n > 1 ? "s" : ""} téléchargée${n > 1 ? "s" : ""}.`;
+    if (!n) { dire("Aucune correction enregistrée dans ce navigateur."); return; }
+    telecharger(new Blob([JSON.stringify(corrections, null, 1)], { type: "application/json" }), `original-corrections-${new Date().toISOString().slice(0, 10)}.json`);
+    dire(`${n} correction${n > 1 ? "s" : ""} téléchargée${n > 1 ? "s" : ""}.`);
   });
 
   const cadre = $("#vis-cadre");
@@ -413,11 +502,11 @@ function verifier(noms) {
 
 async function sauver(id, c, message) {
   if (c) corrections[id] = c; else delete corrections[id];
-  try { await STOCKAGE.enregistrer(id, c); } catch { $("#compte").textContent = "La correction n’a pas pu être enregistrée."; return; }
+  try { await STOCKAGE.enregistrer(id, c); } catch { dire("La correction n’a pas pu être enregistrée."); return; }
   const y = scrollY;
   chercher();
   scrollTo(0, y);
-  $("#compte").textContent = message;
+  dire(message);
 }
 
 async function enregistrerEdition(mode) {
@@ -460,12 +549,12 @@ function brancherEdition() {
     e.target.value = "";
     if (!fichier) return;
     let lues;
-    try { lues = JSON.parse(await fichier.text()); } catch { $("#compte").textContent = "Ce fichier n’est pas un fichier de corrections valide."; return; }
+    try { lues = JSON.parse(await fichier.text()); } catch { dire("Ce fichier n’est pas un fichier de corrections valide."); return; }
     const connues = new Set(fiches.map(cle));
     const bonnes = Object.entries(lues ?? {}).filter(([id, c]) => connues.has(id) && c?.valeurs && STATUTS[c?.validation?.statut]);
     for (const [id, c] of bonnes) { corrections[id] = c; await STOCKAGE.enregistrer(id, c); }
     chercher();
-    $("#compte").textContent = `${bonnes.length} correction${bonnes.length > 1 ? "s" : ""} importée${bonnes.length > 1 ? "s" : ""}${Object.keys(lues ?? {}).length > bonnes.length ? ", les autres entrées du fichier ont été ignorées" : ""}.`;
+    dire(`${bonnes.length} correction${bonnes.length > 1 ? "s" : ""} importée${bonnes.length > 1 ? "s" : ""}${Object.keys(lues ?? {}).length > bonnes.length ? ", les autres entrées du fichier ont été ignorées" : ""}.`);
   });
 }
 
@@ -473,7 +562,11 @@ function exporter() {
   const cols = ["vue", "ligne", ...CHAMPS.map(([k]) => k), "statut", "incertain"];
   const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const rows = resultats.map((f) => [f.source.vue, f.source.ligne, ...CHAMPS.map(([k]) => f[k]), f.validation.statut, f.incertain.join(" ")].map(cell).join(";"));
-  telecharger(new Blob(["\ufeff" + [cols.join(";"), ...rows].join("\r\n")], { type: "text/csv" }), "serdux-fiches.csv");
+  const p = new URLSearchParams(location.search);
+  const sujet = norm([p.get("q"), p.get("commune"), p.get("de"), p.get("a")].filter(Boolean).join(" ")).replace(/ /g, "-") || "toutes";
+  const nom = `original-${sujet}-${new Date().toISOString().slice(0, 10)}.csv`;
+  telecharger(new Blob(["\ufeff" + [cols.join(";"), ...rows].join("\r\n")], { type: "text/csv" }), nom);
+  dire(`${pluriel(rows.length, "fiche")} exportée${rows.length > 1 ? "s" : ""} dans ${nom}.`);
 }
 
 function telecharger(blob, nom) {
@@ -506,25 +599,56 @@ function aller(params) {
 }
 
 function vitrine() {
-  const nb = fiches.length.toLocaleString("fr-FR");
-  $("#total-vies").textContent = nb;
+  const totalFiches = fiches.length.toLocaleString("fr-FR");
+  $("#total-vies").textContent = totalFiches;
 
-  // frise : un mois par barre, de la première à la dernière année bien couverte
-  const parMois = {};
-  fiches.forEach((f) => { const m = (f.date_deces || "").slice(0, 7); if (/^\d{4}-\d{2}$/.test(m)) parMois[m] = (parMois[m] || 0) + 1; });
-  const annees = [1855, 1856, 1857, 1858, 1859, 1860];
+  // frise : années tirées des données (celles qui pèsent au moins 1 % des décès datés, et l'intervalle entre elles)
+  const parMois = {}, parAn = {};
+  fiches.forEach((f) => {
+    const m = (f.date_deces || "").slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(m)) return;
+    parMois[m] = (parMois[m] || 0) + 1; parAn[m.slice(0, 4)] = (parAn[m.slice(0, 4)] || 0) + 1;
+  });
+  const dates = Object.values(parAn).reduce((t, n) => t + n, 0);
+  const fortes = Object.keys(parAn).filter((y) => parAn[y] >= dates / 100).map(Number);
+  const y0 = Math.min(...fortes), y1 = Math.max(...fortes);
+  const annees = Array.from({ length: y1 - y0 + 1 }, (_, i) => y0 + i);
   const mois = annees.flatMap((y) => Array.from({ length: 12 }, (_, i) => `${y}-${String(i + 1).padStart(2, "0")}`));
-  const max = Math.max(...mois.map((m) => parMois[m] || 0));
-  const total = mois.reduce((t, m) => t + (parMois[m] || 0), 0);
-  $("#frise-resume").textContent = `${total.toLocaleString("fr-FR")} décès datés entre 1855 et 1860. Chaque barre est un mois ; choisissez une année pour voir ses fiches.`;
-  $("#frise-graphe").innerHTML = `<div class="barres" aria-hidden="true">${mois.map((m) => {
-    const n = parMois[m] || 0;
-    return `<span class="barre-mois" style="--h:${(n / max).toFixed(3)}" title="${MOIS[+m.slice(5) - 1]} ${m.slice(0, 4)} : ${n} décès"></span>`;
-  }).join("")}</div><div class="annees">${annees.map((y) => {
-    const n = mois.filter((m) => m.startsWith(y)).reduce((t, m) => t + (parMois[m] || 0), 0);
-    return `<button type="button" class="annee" data-annee="${y}">${y}<span class="annee-n">${n} décès</span></button>`;
-  }).join("")}</div>`;
-  $("#frise-graphe").addEventListener("click", (e) => { const b = e.target.closest("[data-annee]"); if (b) aller({ de: b.dataset.annee, a: b.dataset.annee }); });
+  const nb = (m) => parMois[m] || 0;
+  const max = Math.max(...mois.map(nb));
+  const total = mois.reduce((t, m) => t + nb(m), 0);
+  const nomMois = (m) => `${MOIS[+m.slice(5) - 1]} ${m.slice(0, 4)}`;
+  $("#frise-resume").textContent = `${total.toLocaleString("fr-FR")} décès datés entre ${y0} et ${y1}${dates > total ? `, et ${dates - total} en dehors de cette période` : ""}. Chaque barre est un mois ; choisissez une année pour voir ses fiches.`;
+  const g = $("#frise-graphe");
+  g.style.setProperty("--n", mois.length);
+  g.innerHTML = `<p class="frise-valeur" id="frise-valeur" aria-hidden="true">Survolez, touchez ou parcourez les mois au clavier.</p>
+    <div class="barres" role="slider" tabindex="0" aria-label="Décès par mois, flèches gauche et droite pour parcourir" aria-valuemin="0" aria-valuemax="${mois.length - 1}" aria-valuenow="0" aria-valuetext="${nomMois(mois[0])} : ${nb(mois[0])} décès">
+    ${mois.map((m) => `<span class="barre-mois" style="--h:${(nb(m) / max).toFixed(3)}"></span>`).join("")}</div>
+    <div class="annees">${annees.map((y) => `<button type="button" class="annee" data-annee="${y}">${y}<span class="annee-n">${parAn[y] || 0} décès</span></button>`).join("")}</div>`;
+  const barres = g.querySelector(".barres");
+  const choisir = (i) => {
+    i = Math.max(0, Math.min(mois.length - 1, i));
+    g.querySelector(".actif")?.classList.remove("actif");
+    barres.children[i].classList.add("actif");
+    barres.setAttribute("aria-valuenow", i);
+    barres.setAttribute("aria-valuetext", `${nomMois(mois[i])} : ${nb(mois[i])} décès`);
+    $("#frise-valeur").innerHTML = `<strong>${nomMois(mois[i])}</strong> : ${nb(mois[i])} décès`;
+    return i;
+  };
+  let courant = 0;
+  const sous = (e) => { const r = barres.getBoundingClientRect(); return Math.floor(((e.clientX - r.left) / r.width) * mois.length); };
+  barres.addEventListener("pointermove", (e) => { courant = choisir(sous(e)); });
+  barres.addEventListener("pointerdown", (e) => { courant = choisir(sous(e)); });
+  barres.addEventListener("focus", () => { courant = choisir(courant); });
+  barres.addEventListener("keydown", (e) => {
+    const pas = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -12, PageUp: 12, Home: -1e4, End: 1e4 }[e.key];
+    if (pas) { e.preventDefault(); courant = choisir(courant + pas); }
+  });
+  g.addEventListener("click", (e) => { const b = e.target.closest("[data-annee]"); if (b) aller({ de: b.dataset.annee, a: b.dataset.annee }); });
+  // le même contenu en tableau pour les lecteurs d'écran
+  $("#frise-tableau").innerHTML = `<div class="sr"><table><caption>Décès datés par mois et par année</caption>
+    <thead><tr><th scope="col">Année</th>${MOIS.map((m) => `<th scope="col">${m}</th>`).join("")}<th scope="col">Total</th></tr></thead>
+    <tbody>${annees.map((y) => `<tr><th scope="row">${y}</th>${MOIS.map((_, i) => `<td>${nb(`${y}-${String(i + 1).padStart(2, "0")}`)}</td>`).join("")}<td>${parAn[y] || 0}</td></tr>`).join("")}</tbody></table></div>`;
 
   // communes : premier lieu du domicile (« Seloncourt né à … » -> Seloncourt)
   // regroupées comme le filtre (accents et casse ignorés), affichées sous leur graphie la plus fréquente

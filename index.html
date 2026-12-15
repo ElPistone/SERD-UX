@@ -5,10 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Original, les registres de Montbéliard lisibles par tous</title>
 <meta name="description" content="Original rend consultables les tables des successions et absences du bureau de l’Enregistrement de Montbéliard (cote 15Q375) : chaque nom, chaque date, relié à la page d’origine.">
-<link rel="preconnect" href="https://api.fontshare.com">
-<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=sentient@300,400&display=swap">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=8">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css?v=9">
 </head>
 <body class="public">
 <a class="evitement" href="#q">Aller à la recherche</a>
@@ -89,6 +88,8 @@
         <button type="button" id="export" class="lien-bouton">Exporter en CSV</button>
       </div>
     </div>
+    <div id="filtres" class="filtres" hidden></div>
+    <p id="message" class="message" role="status" aria-live="polite"></p>
     <p class="avertissement"><strong>Transcription automatique, à vérifier.</strong> Les fiches « À vérifier » ont été lues par une IA : comparez-les avec l’image du registre avant de les citer. Une <svg class="doute-icone" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="7"/><path d="M6.1 6.2a1.9 1.9 0 1 1 2.7 1.7c-.5.3-.8.6-.8 1.2v.5M8 11.4v.2"/></svg> marque une lecture incertaine.</p>
     <div id="liste" class="liste">
       <noscript><p class="etat">Cette recherche a besoin de JavaScript. Les données brutes sont dans <a href="data/index.json">data/index.json</a>.</p></noscript>
@@ -106,9 +107,9 @@
           <p>Chaque double page du registre 15Q375 est recadrée, redressée et contrastée, sans toucher à l’original numérisé.</p>
         </li>
         <li class="etape">
-          <p class="etape-chiffre">50 s</p>
+          <p class="etape-chiffre">0,09 $</p>
           <h3>Une IA lit chaque ligne</h3>
-          <p>Nom, âge, domicile, date du décès, héritiers : environ 50 secondes et 0,09 $ par double page. Les doutes sont signalés, pas cachés.</p>
+          <p>Nom, âge, domicile, date du décès, héritiers : 154 doubles pages lues pour 13,74 $, soit 0,09 $ par double page en lecture groupée (0,18 $ et environ 50 secondes en lecture directe). Les doutes sont signalés, pas cachés.</p>
         </li>
         <li class="etape">
           <p class="etape-chiffre">1 clic</p>
@@ -120,8 +121,9 @@
 
     <section id="frise" tabindex="-1" class="frise conteneur" aria-labelledby="titre-frise">
       <h2 id="titre-frise" class="titre-section">Les décès, mois par mois</h2>
-      <p id="frise-resume" class="section-phrase">Chaque barre est un mois. Survolez-la, ou cliquez pour voir les fiches.</p>
+      <p id="frise-resume" class="section-phrase">Chaque barre est un mois.</p>
       <div id="frise-graphe" class="frise-graphe"></div>
+      <div id="frise-tableau"></div>
     </section>
 
     <section id="communes" tabindex="-1" class="communes conteneur" aria-labelledby="titre-communes">
@@ -141,7 +143,7 @@
   <div class="conteneur pied-grille">
     <p class="marque">Original</p>
     <p>Transcription automatique par une IA de vision, à vérifier sur l’image. Archives : bureau de l’Enregistrement de Montbéliard, série Q, cote 15Q375. Hackathon PSM 2026.</p>
-    <p><a href="admin.html">Espace de relecture</a></p>
+    <p><a href="admin.html">Espace de relecture (réservé à l’équipe de relecture)</a></p>
   </div>
 </footer>
 
@@ -162,7 +164,7 @@
   <p id="vis-annonce" class="sr" aria-live="polite"></p>
 </dialog>
 
-<script src="data/index.js?v=8"></script>
-<script src="app.js?v=8"></script>
+<script src="data/index.js?v=9" defer></script>
+<script src="app.js?v=9" defer></script>
 </body>
 </html>
