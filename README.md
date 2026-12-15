@@ -35,7 +35,7 @@ Le fond de carte (`data/geo.json` et `data/geo.js`) se refait une seule fois, r�
 | MUST Retour à la source | « Voir sur le registre », ou un clic sur une ligne du tableau : la zone de la page s'affiche **à côté** (écran large) ou en grand (téléphone) |
 | MUST Deux vues | Fiches pour le grand public, Registre avec les colonnes dans l'ordre de la double page |
 | BONUS Aide à la lecture | Abréviations expliquées dans les fiches, glossaire et alphabet manuscrit (section « Aide à la lecture ») |
-| BONUS Carte et frise | Carte des domiciles, frise des décès ; filtres commune, métier, année, statut ; tri par nom, date, âge, commune, ordre du registre |
+| BONUS Carte et frise | Carte des domiciles, frise des décès ; filtres statut, commune, métier, période, âge ; tri par nom, date, âge, commune, ordre du registre |
 | BONUS Correction participative | Un crayon « Proposer une correction » sur chaque champ ; on voit ce que l'IA a lu et ce qu'un humain a validé |
 | Gros caractères | Bouton en haut de chaque page, retenu d'une visite à l'autre |
 
@@ -50,7 +50,12 @@ Sur GitHub Pages, l'espace de relecture n'est pas protégé par un mot de passe 
 
 **Recherche**
 - Par nom, prénom ou commune, tolérante aux variantes d'orthographe (accents ignorés, une faute admise dès 4 lettres, deux dès 7, puis même prononciation), avec suggestions des noms du registre pendant la frappe.
-- Filtres dans « Affiner » : commune du domicile (suggestions ; « Vx Charmont » ou « Voujaucourt » sont rapprochés de la commune officielle), métier (suggestions), période de décès, statut (avec le nombre de fiches de chaque statut ; un statut vide est désactivé).
+- **Panneau « Filtres »**, le même sur la page publique et dans l'espace de relecture. Chaque filtre s'applique dès qu'on le touche (pas de bouton « Appliquer »), et tout se combine :
+  - **Statut** : boutons segmentés Tout / À vérifier / Validée / Corrigée, un seul choix, chacun avec son nombre de fiches calculé avec les autres filtres actifs (un statut vide est désactivé).
+  - **Commune du domicile** et **Métier** : listes à saisie (combobox ARIA). La liste s'ouvre au clic ou à la flèche bas, se filtre à chaque lettre (début du nom d'abord, accents et majuscules ignorés, graphie proche acceptée), montre le nombre de fiches de chaque choix, ne crée que les options visibles (liste virtualisée), et commence par « Toutes les communes » / « Toutes les professions ». Un texte qui n'est pas dans la liste est refusé avec un message.
+  - **Période du décès** et **Âge au décès** : double curseur, une piste et deux poignées (souris, doigt, clavier : flèches, Page précédente/suivante, Début/Fin), plus deux champs « minimum » et « maximum » synchronisés dans les deux sens pendant le geste et la frappe. Bornes tirées des données (1846 à 1879, 0 à 97 ans) ; le minimum ne peut pas dépasser le maximum ; un champ vidé revient à la borne, une valeur hors limites est ramenée et expliquée.
+  - Le nombre de fiches trouvées en bas du panneau, « Réinitialiser les filtres », et les filtres actifs en pastilles retirables une à une au-dessus des résultats.
+  - L'état des filtres est dans l'adresse de la page : un lien partagé garde les filtres, et le bouton Précédent annule un choix.
 - « Trier par » : pertinence, nom, date du décès (dans les deux sens), âge (dans les deux sens), commune, ordre du registre. Le tri est dans l'adresse et marche aussi dans les en-têtes du tableau.
 - Tri par pertinence : nom identique d'abord, puis début de mot, puis graphies de plus en plus éloignées. Le compteur le dit : « 12 fiches : 10 exactes, 2 graphies proches ».
 - Filtres actifs affichés en pastilles, chacune retirable, et « Effacer la recherche ».

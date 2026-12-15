@@ -136,52 +136,67 @@ function appliquer(f) {
   return c ? { ...f, ...c.valeurs, incertain: c.incertain ?? f.incertain, validation: c.validation } : f;
 }
 
+// critères de filtrage, tous lus dans l'adresse de la page (seule source de vérité)
+function lireCriteres(p) {
+  const nombre = (k) => { const v = p.get(k); return v !== null && /^\d+$/.test(v.trim()) ? +v : null; };
+  return {
+    q: norm(p.get("q")).split(" ").filter(Boolean), statut: STATUTS[p.get("statut")] ? p.get("statut") : "",
+    commune: p.get("commune") || "", metier: norm(p.get("metier")),
+    de: nombre("de"), a: nombre("a"), amin: nombre("amin"), amax: nombre("amax"),
+  };
+}
+
+// chaque critère pris à part, pour savoir ce qu'une fiche rate
+function tester(c, base, f) {
+  const y = annee(f), ag = f.age;
+  const rangs = c.q.map((m) => rangMot(m, base));
+  return {
+    rangs,
+    q: !rangs.includes(null),
+    statut: !c.statut || f.validation.statut === c.statut,
+    commune: !c.commune || communeDe(base) === c.commune,
+    metier: !c.metier || norm(f.profession).includes(c.metier),
+    periode: (c.de === null && c.a === null) || (y !== null && (c.de === null || y >= c.de) && (c.a === null || y <= c.a)),
+    age: (c.amin === null && c.amax === null) || (ag !== null && ag !== undefined && (c.amin === null || ag >= c.amin) && (c.amax === null || ag <= c.amax)),
+  };
+}
+const CRITERES = ["q", "statut", "commune", "metier", "periode", "age"];
+const sauf = (t, k) => CRITERES.every((x) => x === k || t[x]);
+// fiches qui passent tous les filtres sauf la commune (ou sauf le métier) : base des compteurs des listes
+const facettes = { commune: [], metier: [] };
+
 function chercher() {
   const p = new URLSearchParams(location.search);
-  const q = norm(p.get("q")).split(" ").filter(Boolean);
-  const de = parseInt(p.get("de"), 10), a = parseInt(p.get("a"), 10), statut = p.get("statut") || "", commune = p.get("commune") || "", metier = norm(p.get("metier"));
-  $("#q").value = p.get("q") || ""; $("#de").value = p.get("de") || ""; $("#a").value = p.get("a") || ""; $("#statut").value = statut;
-  if ($("#commune")) $("#commune").value = commune;
-  if ($("#metier")) $("#metier").value = p.get("metier") || "";
+  const c = lireCriteres(p), { q, de, a, statut, commune, metier } = c;
+  $("#q").value = p.get("q") || "";
   const t = TRIS[p.get("tri")] ? p.get("tri") : "";
   tri = t ? { col: t.replace(/^-/, ""), sens: t.startsWith("-") ? -1 : 1 } : { col: null, sens: 1 };
   if ($("#tri")) $("#tri").value = t;
-  const affiner = document.querySelector(".affiner");
-  if (affiner && (commune || metier || de || a || statut)) affiner.open = true;
   vue = p.get("vue") === "registre" ? "registre" : "fiches";
-  // page publique : la vitrine tant qu'on ne cherche rien, les résultats dès qu'on cherche
-  const requete = !!(q.length || de || a || statut || commune || metier || p.get("tri"));
+  const filtre = !!(statut || commune || metier || de !== null || a !== null || c.amin !== null || c.amax !== null);
+  // page publique : la vitrine tant qu'on ne cherche rien, les résultats dès qu'on cherche ou filtre
+  const requete = !!(q.length || filtre || p.get("tri"));
   document.body.classList.toggle("a-requete", requete);
   document.querySelectorAll(".onglet").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.vue === vue)));
-
-  // nombre de fiches par statut dans le filtre ; un statut vide est désactivé
-  const parStatut = { a_verifier: 0, valide: 0, corrige: 0 };
-  fiches.forEach((f) => parStatut[appliquer(f).validation.statut]++);
-  [...$("#statut").options].forEach((o) => {
-    const nb = o.value ? parStatut[o.value] : fiches.length;
-    o.textContent = `${o.value ? STATUTS[o.value] : "Tous"} (${nb.toLocaleString("fr-FR")})`;
-    o.disabled = o.value !== "" && nb === 0 && o.value !== statut;
-  });
   pastilles(p);
   dire("");
 
+  // un seul passage : les résultats, et les compteurs de chaque statut calculés avec tous les autres filtres actifs
+  const parStatut = { a_verifier: 0, valide: 0, corrige: 0 };
   let proches = 0;
-  resultats = [];
+  resultats = []; facettes.commune = []; facettes.metier = [];
   for (const base of fiches) {
-    const f = appliquer(base);
-    if (statut && f.validation.statut !== statut) continue;
-    if (commune && communeDe(base) !== commune) continue;
-    if (metier && !norm(f.profession).includes(metier)) continue;
-    const y = annee(f);
-    if ((de || a) && !y) continue;
-    if ((de && y < de) || (a && y > a)) continue;
-    const rangs = q.map((m) => rangMot(m, base));
-    if (rangs.includes(null)) continue;
-    f._score = rangs.reduce((t, r) => t + r, 0);
-    f._proche = rangs.some((r) => r >= 3);
+    const f = appliquer(base), r = tester(c, base, f);
+    if (sauf(r, "statut")) parStatut[f.validation.statut]++;
+    if (sauf(r, "commune")) facettes.commune.push(f);
+    if (sauf(r, "metier")) facettes.metier.push(f);
+    if (!CRITERES.every((x) => r[x])) continue;
+    f._score = r.rangs.reduce((s, x) => s + x, 0);
+    f._proche = r.rangs.some((x) => x >= 3);
     if (f._proche) proches++;
     resultats.push(f);
   }
+  synchroniserFiltres(c, parStatut, filtre);
   if (q.length) resultats.sort((x, y) => x._score - y._score || x._i - y._i);
   if (tri.col) resultats.sort((x, y) => comparer(valeurTri(x, tri.col), valeurTri(y, tri.col), tri.sens) || x._i - y._i);
   affiches = 0;
@@ -192,7 +207,7 @@ function chercher() {
   else $("#compte").textContent = `${pluriel(n, "fiche")}${commune ? ` à ${commune}` : ""}${metier ? `, métier « ${p.get("metier")} »` : ""}.`;
   if (choisie && !resultats.some((f) => cle(f) === choisie)) montrerSource(null);
   if (!resultats.length) {
-    $("#liste").innerHTML = aucunResultat({ q, de, a, statut, commune, metier, parStatut });
+    $("#liste").innerHTML = aucunResultat({ q, de, a, statut, commune, metier });
     $("#plus-zone").hidden = true;
     return;
   }
@@ -200,20 +215,20 @@ function chercher() {
 }
 
 // pourquoi rien ne correspond, et quoi faire
-function aucunResultat({ q, de, a, statut, commune, metier, parStatut }) {
+function aucunResultat({ q, de, a, statut, commune, metier }) {
   let titre = "Aucune fiche ne correspond.", texte = "Retirez un filtre ci-dessus, ou essayez un nom plus court : les premières lettres suffisent.", actions = "";
-  if (de && a && de > a) {
+  if (de !== null && a !== null && de > a) {
     titre = `La période est inversée : ${de} vient après ${a}.`;
     texte = "Les décès vont de la première année à la seconde.";
     actions = `<button type="button" class="bouton" data-inverser>Chercher de ${a} à ${de}</button>`;
-  } else if (statut && !parStatut[statut]) {
+  } else if (statut && !fiches.some((f) => appliquer(f).validation.statut === statut)) {
     titre = `Aucune fiche n’a encore le statut « ${STATUTS[statut]} ».`;
     texte = "Les relecteurs n’ont pas encore validé ou corrigé de fiche. Retirez ce filtre pour voir les autres.";
   } else if (q.length) {
     const cherche = q.join(" ");
     const noms = [...new Set(fiches.map((f) => f.nom).filter(Boolean))]
       .map((nom) => [nom, levenshtein(cherche, norm(nom), 99)]).sort((x, y) => x[1] - y[1]).slice(0, 3).map(([nom]) => nom);
-    titre = `Aucun nom ne ressemble assez à « ${esc(cherche)} »${commune || de || a || statut || metier ? " avec ces filtres" : ""}.`;
+    titre = `Aucun nom ne ressemble assez à « ${esc(cherche)} »${document.querySelector("#filtres .pastille[data-retirer]:not([data-retirer='q'])") ? " avec ces filtres" : ""}.`;
     texte = "Les noms les plus proches dans le registre :";
     actions = noms.map((nom) => `<button type="button" class="pastille" data-suggerer="${esc(nom)}">${esc(nom)}</button>`).join("");
   }
@@ -221,15 +236,23 @@ function aucunResultat({ q, de, a, statut, commune, metier, parStatut }) {
 }
 
 // filtres actifs, chacun retirable, et « Effacer la recherche »
-const LIBELLES = { q: "Nom", commune: "Commune", metier: "Métier", de: "À partir de", a: "Jusqu’à", statut: "Statut" };
+const LIBELLES = { q: "Nom", statut: "Statut", commune: "Commune", metier: "Métier", "de a": "Période", "amin amax": "Âge" };
+function intervalle(min, max, unite = "") {
+  if (min !== null && max !== null) return min === max ? `${min}${unite}` : `${min} à ${max}${unite}`;
+  return min !== null ? `à partir de ${min}${unite}` : `jusqu’à ${max}${unite}`;
+}
 function pastilles(p) {
-  const actifs = Object.keys(LIBELLES).filter((k) => p.get(k));
+  const c = lireCriteres(p);
+  const valeurs = {
+    q: p.get("q"), statut: STATUTS[c.statut], commune: c.commune, metier: p.get("metier"),
+    "de a": c.de !== null || c.a !== null ? intervalle(c.de, c.a) : "",
+    "amin amax": c.amin !== null || c.amax !== null ? intervalle(c.amin, c.amax, " ans") : "",
+  };
+  const actifs = Object.keys(LIBELLES).filter((k) => valeurs[k]);
   const zone = $("#filtres");
   zone.hidden = !actifs.length;
-  zone.innerHTML = actifs.map((k) => {
-    const v = k === "statut" ? STATUTS[p.get(k)] || p.get(k) : p.get(k);
-    return `<button type="button" class="pastille" data-retirer="${k}" aria-label="Retirer le filtre ${LIBELLES[k]} : ${esc(v)}">${LIBELLES[k]} : ${esc(v)} ${ICONE_CROIX}</button>`;
-  }).join("") + (actifs.length ? `<button type="button" class="lien-bouton" data-retirer="tout">Effacer la recherche</button>` : "");
+  zone.innerHTML = actifs.map((k) => `<button type="button" class="pastille" data-retirer="${k}" aria-label="Retirer le filtre ${LIBELLES[k]} : ${esc(valeurs[k])}">${LIBELLES[k]} : ${esc(valeurs[k])} ${ICONE_CROIX}</button>`).join("")
+    + (actifs.length ? `<button type="button" class="lien-bouton" data-retirer="tout">Effacer la recherche</button>` : "");
 }
 
 // tri des colonnes du registre
@@ -446,19 +469,14 @@ function brancher() {
   const form = $("#recherche");
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    const p = new URLSearchParams(new FormData(form));
-    [...p.keys()].forEach((k) => !p.get(k) && p.delete(k));
-    if (vue === "registre") p.set("vue", "registre");
-    const avant = new URLSearchParams(location.search);
-    if (!$("#commune") && avant.get("commune")) p.set("commune", avant.get("commune"));
-    if (avant.get("tri")) p.set("tri", avant.get("tri"));
-    // la commune tapée est rapprochée de la commune officielle, comme dans la liste et sur la carte
-    if (p.get("commune")) p.set("commune", resoudreCommune(p.get("commune"))?.nom || p.get("commune").trim());
+    const p = new URLSearchParams(location.search), q = $("#q").value.trim();
+    q ? p.set("q", q) : p.delete("q");
     history.pushState(null, "", "?" + p);
     chercher();
     $("#resultats").focus();
   });
   window.addEventListener("popstate", chercher);
+  construireFiltres();
   $("#tri")?.addEventListener("change", (e) => {
     const p = new URLSearchParams(location.search);
     e.target.value ? p.set("tri", e.target.value) : p.delete("tri");
@@ -493,7 +511,7 @@ function brancher() {
     const b = e.target.closest("[data-retirer]");
     if (!b) return;
     const p = new URLSearchParams(location.search);
-    (b.dataset.retirer === "tout" ? [...Object.keys(LIBELLES), "tri"] : [b.dataset.retirer]).forEach((k) => p.delete(k));
+    (b.dataset.retirer === "tout" ? [...Object.keys(LIBELLES), "tri"] : [b.dataset.retirer]).forEach((k) => k.split(" ").forEach((x) => p.delete(x)));
     relancer(p, () => (document.querySelector("#filtres .pastille") || $("#q")).focus());
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.activeElement?.classList.contains("abrev")) document.activeElement.classList.add("ferme"); });
@@ -698,7 +716,7 @@ function exporter() {
   const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const rows = resultats.map((f) => [f.source.vue, f.source.ligne, ...CHAMPS.map(([k]) => f[k]), communeDe(f), f.validation.statut, f.incertain.join(" ")].map(cell).join(";"));
   const p = new URLSearchParams(location.search);
-  const sujet = norm([p.get("q"), p.get("commune"), p.get("metier"), p.get("de"), p.get("a")].filter(Boolean).join(" ")).replace(/ /g, "-") || "toutes";
+  const sujet = norm([p.get("q"), p.get("commune"), p.get("metier"), p.get("de"), p.get("a"), p.get("amin") && p.get("amin") + "ans", p.get("amax") && p.get("amax") + "ans"].filter(Boolean).join(" ")).replace(/ /g, "-") || "toutes";
   const nom = `original-${sujet}-${new Date().toISOString().slice(0, 10)}.csv`;
   telecharger(new Blob(["\ufeff" + [cols.join(";"), ...rows].join("\r\n")], { type: "text/csv" }), nom);
   dire(`${pluriel(rows.length, "fiche")} exportée${rows.length > 1 ? "s" : ""} dans ${nom}.`);
@@ -716,7 +734,7 @@ function telecharger(blob, nom) {
     preparerGeo(window.GEO || await fetch("data/geo.json").then((r) => r.json()).catch(() => null));
     fiches = data.map((f, i) => {
       const mots = norm([f.nom, f.prenoms, f.domicile].join(" ")).split(" ").filter(Boolean);
-      return { ...f, _i: i, _nom: norm(f.nom).split(" "), _mots: mots, _phon: mots.map(phon) };
+      return { ...f, _i: i, _nom: norm(f.nom).split(" "), _mots: mots, _phon: mots.map(phon), _prof: norm(f.profession) };
     });
     taille(localStorage.getItem("original-taille") === "gros");
     suggestions();
@@ -886,16 +904,13 @@ function taille(gros) {
   if (b) b.setAttribute("aria-pressed", String(gros));
 }
 
-// --- suggestions des champs nom, commune et métier, tirées des fiches ---
+// --- suggestions du champ nom, tirées des fiches ---
 function suggestions() {
-  const compter = (valeurs) => { const n = {}; valeurs.forEach((v) => v && (n[v] = (n[v] || 0) + 1)); return Object.entries(n).sort((x, y) => y[1] - x[1]); };
-  const remplir = (id, liste) => { const d = $(id); if (d) d.innerHTML = liste.map((v) => `<option value="${esc(v)}"></option>`).join(""); };
-  remplir("#liste-noms", compter(fiches.map((f) => f.nom)).slice(0, 600).map(([v]) => v));
-  remplir("#liste-communes", compter(fiches.map(communeDe)).slice(0, 200).map(([v]) => v));
-  // métiers regroupés sans accents ni majuscules, sous leur graphie la plus fréquente
-  const parMetier = {};
-  fiches.forEach((f) => { const k = norm(f.profession); if (k.length > 2 && !/^(sans|id|idem)$/.test(k)) (parMetier[k] ??= []).push(f.profession.trim()); });
-  remplir("#liste-metiers", Object.values(parMetier).sort((x, y) => y.length - x.length).slice(0, 80).map((v) => compter(v)[0][0]));
+  const d = $("#liste-noms");
+  if (!d) return;
+  const n = {};
+  fiches.forEach((f) => f.nom && (n[f.nom] = (n[f.nom] || 0) + 1));
+  d.innerHTML = Object.entries(n).sort((x, y) => y[1] - x[1]).slice(0, 600).map(([v]) => `<option value="${esc(v)}"></option>`).join("");
 }
 
 // --- correction participative : une proposition par champ, ouverte en ticket GitHub, gardée ici « en attente » ---
@@ -937,4 +952,321 @@ function envoyerProposition(e) {
   const y = scrollY; chercher(); scrollTo(0, y);
   dire(`Merci. Votre proposition pour « ${libelle} » s’est ouverte dans GitHub : validez-la là-bas pour l’envoyer aux relecteurs. Elle reste affichée ici en attente de relecture.`);
   (document.querySelector(`[data-proposer="${cle(f)}"][data-champ="${k}"]`) || depuis)?.focus();
+}
+
+// =====================================================================
+// --- panneau de filtres : statut, commune, métier, période, âge ---
+// L'état vit dans l'adresse ; chaque contrôle l'écrit (sans empiler l'historique) puis chercher() resynchronise tout.
+// =====================================================================
+const panneau = { bornes: null, combos: {}, plages: {}, statut: null };
+
+// empiler : un choix net (statut, liste, réinitialisation) entre dans l'historique ; le glissement d'un curseur non
+function ecrireFiltres(changes, empiler = false) {
+  const p = new URLSearchParams(location.search);
+  Object.entries(changes).forEach(([k, v]) => (v === null || v === undefined || v === "" ? p.delete(k) : p.set(k, v)));
+  history[empiler ? "pushState" : "replaceState"](null, "", p.toString() ? "?" + p : location.pathname);
+  chercher();
+}
+
+function construireFiltres() {
+  const zone = $("#panneau-filtres");
+  if (!zone) return;
+  const ans = fiches.map(annee).filter((y) => y !== null), ages = fiches.map((f) => f.age).filter((x) => x !== null && x !== undefined);
+  panneau.bornes = { annees: [Math.min(...ans), Math.max(...ans)], ages: [0, Math.max(...ages)] };
+  const [y0, y1] = panneau.bornes.annees, [a0, a1] = panneau.bornes.ages;
+  zone.innerHTML = `
+    <fieldset class="filtre filtre-statut">
+      <legend>Statut de la fiche</legend>
+      <div class="segments">${["", "a_verifier", "valide", "corrige"].map((v) => `<label class="segment">
+        <input type="radio" name="statut-choix" value="${v}"><span>${v ? STATUTS[v] : "Tout"} <span class="segment-n" data-n="${v}"></span></span></label>`).join("")}</div>
+    </fieldset>
+    <div class="filtres-grille">
+      ${champCombo("commune", "Commune du domicile", "Toutes les communes", "communes")}
+      ${champCombo("metier", "Métier", "Toutes les professions", "professions")}
+      ${champPlage("periode", "Période du décès", "de", "a", y0, y1, "Année minimum", "Année maximum", "")}
+      ${champPlage("age", "Âge au décès", "amin", "amax", a0, a1, "Âge minimum", "Âge maximum", " ans")}
+    </div>
+    <div class="filtres-pied">
+      <p id="filtres-compte" class="filtres-compte"></p>
+      <button type="button" id="filtres-reinit" class="bouton">Réinitialiser les filtres</button>
+    </div>`;
+  zone.querySelectorAll("[name=statut-choix]").forEach((r) => r.addEventListener("change", () => ecrireFiltres({ statut: r.value }, true)));
+  $("#filtres-reinit").addEventListener("click", () => {
+    ecrireFiltres({ statut: "", commune: "", metier: "", de: "", a: "", amin: "", amax: "" }, true);
+    dire("Filtres réinitialisés : toutes les fiches sont de nouveau prises en compte.");
+  });
+  // options des listes : toutes les valeurs présentes dans les fiches
+  const parCommune = new Map();
+  fiches.forEach((f) => { const c = communeDe(f); if (c) parCommune.set(c, c); });
+  const parMetier = new Map(), graphies = {};
+  fiches.forEach((f) => {
+    const k = norm(f.profession);
+    if (k.length < 3 || /^(sans|id|idem)$/.test(k)) return;
+    const g = (graphies[k] ??= {}); const v = f.profession.trim(); g[v] = (g[v] || 0) + 1;
+  });
+  Object.entries(graphies).forEach(([k, g]) => parMetier.set(k, Object.entries(g).sort((x, y) => y[1] - x[1])[0][0]));
+  panneau.combos.commune = brancherCombo("commune", [...parCommune.keys()].map((v) => ({ valeur: v, texte: v, cle: norm(v) })),
+    (o) => facettes.commune.reduce((n, f) => n + (communeDe(f) === o.valeur), 0));
+  panneau.combos.metier = brancherCombo("metier", [...parMetier.entries()].map(([k, v]) => ({ valeur: v, texte: v, cle: k })),
+    (o) => facettes.metier.reduce((n, f) => n + (f._prof ?? norm(f.profession)).includes(o.cle), 0));
+  panneau.plages.periode = brancherPlage("periode", "de", "a", y0, y1, 5);
+  panneau.plages.age = brancherPlage("age", "amin", "amax", a0, a1, 10);
+}
+
+// remet chaque contrôle d'accord avec l'adresse et les données filtrées
+function synchroniserFiltres(c, parStatut, filtre) {
+  if (!panneau.bornes) return;
+  const autres = Object.values(parStatut).reduce((s, n) => s + n, 0);
+  document.querySelectorAll("[name=statut-choix]").forEach((r) => {
+    const n = r.value ? parStatut[r.value] : autres;
+    r.checked = r.value === c.statut;
+    r.disabled = !!r.value && n === 0 && !r.checked; // un statut vide ne mène nulle part
+    r.closest(".segment").querySelector(".segment-n").textContent = `(${n.toLocaleString("fr-FR")})`;
+  });
+  panneau.combos.commune.poser(c.commune);
+  panneau.combos.metier.poser(new URLSearchParams(location.search).get("metier") || "");
+  panneau.plages.periode.poser(c.de, c.a);
+  panneau.plages.age.poser(c.amin, c.amax);
+  const actifs = document.querySelectorAll("#filtres .pastille:not([data-retirer='q'])").length;
+  $("#filtres-compte").textContent = `${pluriel(resultats.length, "fiche")} correspond${resultats.length > 1 ? "ent" : ""} ${filtre ? "aux filtres" : "à la recherche"}.`;
+  $("#filtres-reinit").disabled = !filtre;
+  const resume = $("#filtres-resume");
+  if (resume) resume.textContent = actifs ? `Filtres (${actifs} actif${actifs > 1 ? "s" : ""})` : "Filtres : statut, commune, métier, période, âge";
+}
+
+// --- liste à saisie (combobox ARIA 1.2) : suggestions à chaque lettre, liste virtualisée ---
+const ICONE_CHEVRON = `<svg viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M2 4l4 4 4-4"/></svg>`;
+function champCombo(id, libelle, tous, pluriel_) {
+  return `<div class="champ combo" data-combo="${id}">
+    <label for="cb-${id}">${libelle}</label>
+    <div class="combo-ligne">
+      <input id="cb-${id}" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="lb-${id}" aria-describedby="aide-${id}"
+        autocomplete="off" spellcheck="false" placeholder="${tous}">
+      <button type="button" class="combo-effacer" hidden aria-label="Effacer : ${tous.toLowerCase()}">${ICONE_CROIX}</button>
+      <button type="button" class="combo-ouvrir" tabindex="-1" aria-label="Afficher les ${pluriel_}" aria-controls="lb-${id}" aria-expanded="false">${ICONE_CHEVRON}</button>
+      <div class="combo-liste" id="lb-${id}" role="listbox" aria-label="${libelle}" hidden></div>
+    </div>
+    <p id="aide-${id}" class="combo-aide">Tapez quelques lettres ou ouvrez la liste.</p>
+  </div>`;
+}
+
+function brancherCombo(id, options, compter) {
+  const champ = $(`#cb-${id}`), liste = $(`#lb-${id}`), aide = $(`#aide-${id}`), boite = champ.closest(".combo");
+  const ouvrir = boite.querySelector(".combo-ouvrir"), effacer = boite.querySelector(".combo-effacer");
+  const TOUS = { valeur: "", texte: champ.placeholder, cle: "" };
+  const H = 44; // hauteur d'une option, en px : la liste ne crée que celles qui sont visibles
+  let choix = "", items = [], actif = -1, comptes = null;
+  const nb = (o) => (comptes ??= new Map()).get(o.cle) ?? comptes.set(o.cle, compter(o)).get(o.cle);
+
+  function trier(saisie) {
+    const n = norm(saisie);
+    comptes = null; // les compteurs dépendent des autres filtres : recalculés à chaque ouverture
+    const vivantes = options.filter((o) => o.valeur === choix || nb(o) > 0);
+    if (!n) return [TOUS, ...vivantes.sort((x, y) => nb(y) - nb(x) || x.texte.localeCompare(y.texte, "fr"))];
+    // début du nom, début d'un mot, n'importe où, puis graphie proche (« voujaucourt » trouve Voujeaucourt)
+    const tol = n.length >= 7 ? 2 : n.length >= 4 ? 1 : 0;
+    const rang = (o) => o.cle.startsWith(n) ? 0 : o.cle.split(" ").some((m) => m.startsWith(n)) ? 1 : o.cle.includes(n) ? 2
+      : tol && levenshtein(n, o.cle.slice(0, n.length + 1), tol) <= tol ? 3 : 4;
+    return vivantes.filter((o) => rang(o) < 4).sort((x, y) => rang(x) - rang(y) || nb(y) - nb(x) || x.texte.localeCompare(y.texte, "fr"));
+  }
+  function dessiner() {
+    const vus = Math.ceil((liste.clientHeight || 6 * H) / H) + 4;
+    const debut = Math.max(0, Math.min(Math.floor(liste.scrollTop / H) - 2, items.length - vus));
+    const fin = Math.min(items.length, debut + vus);
+    // deux cales vides gardent la hauteur totale de la liste, seules les options visibles existent
+    const cale = (n) => n ? `<div role="none" class="combo-cale" style="height:${n * H}px"></div>` : "";
+    liste.innerHTML = cale(debut) + items.slice(debut, fin).map((o, i) => {
+      const k = debut + i;
+      return `<div role="option" id="op-${id}-${k}" class="combo-option${k === actif ? " actif" : ""}" aria-selected="${o.valeur === choix}" aria-setsize="${items.length}" aria-posinset="${k + 1}" data-k="${k}">
+        <span>${esc(o.texte)}</span>${o.valeur ? `<span class="combo-n">${nb(o).toLocaleString("fr-FR")}<span class="sr"> fiche${nb(o) > 1 ? "s" : ""}</span></span>` : ""}</div>`;
+    }).join("") + cale(items.length - fin);
+    if (actif >= 0 && actif >= debut && actif < fin) champ.setAttribute("aria-activedescendant", `op-${id}-${actif}`);
+    else champ.removeAttribute("aria-activedescendant");
+  }
+  function montrer(saisie) {
+    items = trier(saisie);
+    actif = saisie ? (items.length ? 0 : -1) : Math.max(0, items.findIndex((o) => o.valeur === choix));
+    liste.hidden = false; liste.scrollTop = 0;
+    [champ, ouvrir].forEach((e) => e.setAttribute("aria-expanded", "true"));
+    dessiner(); voir(actif);
+    const n = items.filter((o) => o.valeur).length;
+    aide.textContent = n ? `${n.toLocaleString("fr-FR")} choix : flèches pour parcourir, Entrée pour choisir, Échap pour fermer.` : `Aucune valeur ne contient « ${saisie} » avec les autres filtres actifs.`;
+  }
+  function fermer() {
+    liste.hidden = true; actif = -1;
+    [champ, ouvrir].forEach((e) => e.setAttribute("aria-expanded", "false"));
+    champ.removeAttribute("aria-activedescendant");
+  }
+  function voir(k) {
+    if (k < 0) return;
+    if (k * H < liste.scrollTop) liste.scrollTop = k * H;
+    else if ((k + 1) * H > liste.scrollTop + liste.clientHeight) liste.scrollTop = (k + 1) * H - liste.clientHeight;
+    dessiner();
+  }
+  function choisir(o) {
+    fermer();
+    champ.value = o.valeur ? o.texte : "";
+    aide.textContent = o.valeur ? `Filtre actif : ${o.texte}.` : "Tapez quelques lettres ou ouvrez la liste.";
+    if (o.valeur !== choix) ecrireFiltres({ [id]: o.valeur }, true);
+  }
+  // quitter le champ : vide = aucun filtre, texte exact = ce choix, sinon on revient au choix en cours et on le dit
+  function valider() {
+    const n = norm(champ.value);
+    if (!n) return choix && choisir(TOUS);
+    const o = options.find((x) => x.cle === n || norm(x.texte) === n);
+    if (o) return o.valeur !== choix ? choisir(o) : (champ.value = o.texte);
+    aide.textContent = `« ${champ.value} » n’est pas dans la liste : choisissez une proposition. Le filtre n’a pas changé.`;
+    champ.value = options.find((x) => x.valeur === choix)?.texte || "";
+  }
+
+  champ.addEventListener("input", () => montrer(champ.value));
+  champ.addEventListener("click", () => (liste.hidden ? montrer("") : fermer()));
+  champ.addEventListener("focus", () => champ.select());
+  champ.addEventListener("keydown", (e) => {
+    const ouvert = !liste.hidden;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!ouvert) return montrer(e.altKey ? "" : champ.value === (options.find((x) => x.valeur === choix)?.texte || "") ? "" : champ.value);
+      if (e.altKey && e.key === "ArrowUp") return fermer();
+      actif = Math.max(0, Math.min(items.length - 1, actif + (e.key === "ArrowDown" ? 1 : -1)));
+      voir(actif);
+    } else if ((e.key === "PageDown" || e.key === "PageUp") && ouvert) {
+      e.preventDefault(); actif = Math.max(0, Math.min(items.length - 1, actif + (e.key === "PageDown" ? 6 : -6))); voir(actif);
+    } else if (e.key === "Enter") {
+      e.preventDefault(); // Entrée choisit ; elle ne lance pas la recherche par nom
+      if (ouvert && items[actif]) choisir(items[actif]); else valider();
+    } else if (e.key === "Escape") {
+      if (ouvert) { e.preventDefault(); e.stopPropagation(); fermer(); champ.value = options.find((x) => x.valeur === choix)?.texte || ""; }
+      else if (choix) { e.preventDefault(); choisir(TOUS); }
+    } else if (e.key === "Tab" && ouvert) fermer();
+  });
+  champ.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== champ) { fermer(); valider(); } }, 0));
+  liste.addEventListener("scroll", dessiner);
+  liste.addEventListener("pointerdown", (e) => e.preventDefault()); // le focus reste dans le champ
+  liste.addEventListener("click", (e) => { const op = e.target.closest("[data-k]"); if (op) { choisir(items[+op.dataset.k]); champ.focus(); } });
+  ouvrir.addEventListener("pointerdown", (e) => e.preventDefault());
+  ouvrir.addEventListener("click", () => { if (liste.hidden) { montrer(""); champ.focus(); } else fermer(); });
+  effacer.addEventListener("click", () => { choisir(TOUS); champ.focus(); });
+  document.addEventListener("pointerdown", (e) => { if (!liste.hidden && !boite.contains(e.target)) { fermer(); valider(); } });
+  return {
+    poser(v) {
+      choix = v;
+      effacer.hidden = !v;
+      if (document.activeElement !== champ) champ.value = v ? options.find((x) => x.valeur === v || x.cle === norm(v))?.texte || v : "";
+      if (!liste.hidden) { items = trier(document.activeElement === champ ? champ.value : ""); dessiner(); }
+    },
+  };
+}
+
+// --- double curseur : une piste, deux poignées indépendantes, deux champs synchronisés ---
+function champPlage(id, legende, kMin, kMax, min, max, libMin, libMax, unite) {
+  const poignee = (bout, lib) => `<span class="poignee" role="slider" tabindex="0" data-bout="${bout}" aria-label="${lib}" aria-orientation="horizontal"
+    aria-valuemin="${min}" aria-valuemax="${max}"></span>`;
+  return `<fieldset class="filtre plage" data-plage="${id}" aria-describedby="err-${id}">
+    <legend>${legende}</legend>
+    <p class="plage-lue" id="lue-${id}"></p>
+    <div class="curseur" data-unite="${unite}">
+      <span class="curseur-piste" aria-hidden="true"><span class="curseur-plage"></span></span>
+      ${poignee("min", libMin)}${poignee("max", libMax)}
+    </div>
+    <p class="curseur-bornes" aria-hidden="true"><span>${min}${unite}</span><span>${max}${unite}</span></p>
+    <div class="plage-champs">
+      <div class="champ"><label for="${kMin}-champ">${libMin}</label>
+        <input id="${kMin}-champ" type="number" inputmode="numeric" step="1" min="${min}" max="${max}" data-bout="min"></div>
+      <div class="champ"><label for="${kMax}-champ">${libMax}</label>
+        <input id="${kMax}-champ" type="number" inputmode="numeric" step="1" min="${min}" max="${max}" data-bout="max"></div>
+    </div>
+    <p class="erreur" id="err-${id}" role="alert" hidden></p>
+  </fieldset>`;
+}
+
+function brancherPlage(id, kMin, kMax, B0, B1, pasPage) {
+  const boite = document.querySelector(`[data-plage="${id}"]`), curseur = boite.querySelector(".curseur");
+  const unite = curseur.dataset.unite, lib = (v) => `${v}${unite}`;
+  const poignees = { min: boite.querySelector('[data-bout="min"].poignee'), max: boite.querySelector('[data-bout="max"].poignee') };
+  const champs = { min: $(`#${kMin}-champ`), max: $(`#${kMax}-champ`) };
+  const plage = boite.querySelector(".curseur-plage"), lue = $(`#lue-${id}`), err = $(`#err-${id}`);
+  const v = { min: B0, max: B1 };
+  let minuteur = null;
+
+  function afficher(saufChamp) {
+    const pc = (x) => ((x - B0) / (B1 - B0)) * 100;
+    poignees.min.style.left = pc(v.min) + "%"; poignees.max.style.left = pc(v.max) + "%";
+    plage.style.left = pc(v.min) + "%"; plage.style.width = pc(v.max) - pc(v.min) + "%";
+    // chaque poignée ne peut aller que jusqu'à l'autre
+    poignees.min.setAttribute("aria-valuemax", v.max); poignees.max.setAttribute("aria-valuemin", v.min);
+    ["min", "max"].forEach((b) => {
+      poignees[b].setAttribute("aria-valuenow", v[b]); poignees[b].setAttribute("aria-valuetext", lib(v[b]));
+      if (b !== saufChamp) champs[b].value = v[b];
+    });
+    champs.min.max = v.max; champs.max.min = v.min;
+    const entier = v.min === B0 && v.max === B1;
+    lue.textContent = entier ? `Toutes : ${lib(B0)} à ${lib(B1)}` : v.min === v.max ? `Seulement ${lib(v.min)}` : `De ${lib(v.min)} à ${lib(v.max)}`;
+    curseur.classList.toggle("restreint", !entier);
+  }
+  // une poignée aux bornes = pas de limite de ce côté
+  function appliquer(tout = false) {
+    clearTimeout(minuteur); minuteur = null;
+    const ecrire = () => { minuteur = null; ecrireFiltres({ [kMin]: v.min === B0 ? "" : v.min, [kMax]: v.max === B1 ? "" : v.max }); };
+    tout ? ecrire() : (minuteur = setTimeout(ecrire, 120));
+  }
+  function poser(bout, x, saufChamp) {
+    x = Math.round(x);
+    v[bout] = bout === "min" ? Math.max(B0, Math.min(x, v.max)) : Math.min(B1, Math.max(x, v.min));
+    afficher(saufChamp); appliquer();
+  }
+  function dire_(m) { err.textContent = m; err.hidden = !m; }
+
+  // souris et doigt : la poignée la plus proche suit le pointeur
+  let tenue = null;
+  const valeurA = (e) => { const r = curseur.getBoundingClientRect(); return B0 + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (B1 - B0); };
+  curseur.addEventListener("pointerdown", (e) => {
+    if (e.button > 0) return;
+    const x = valeurA(e);
+    tenue = e.target.closest(".poignee")?.dataset.bout
+      || (x <= v.min ? "min" : x >= v.max ? "max" : x - v.min < v.max - x ? "min" : "max");
+    if (v.min === v.max && !e.target.closest(".poignee")) tenue = x < v.min ? "min" : "max";
+    try { curseur.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
+    poignees[tenue].focus({ preventScroll: true });
+    e.preventDefault();
+    poser(tenue, x);
+  });
+  curseur.addEventListener("pointermove", (e) => { if (tenue) poser(tenue, valeurA(e)); });
+  const lacher = () => { if (tenue) { tenue = null; appliquer(true); } };
+  curseur.addEventListener("pointerup", lacher);
+  curseur.addEventListener("pointercancel", lacher);
+  // clavier, sur chaque poignée
+  Object.entries(poignees).forEach(([bout, el]) => el.addEventListener("keydown", (e) => {
+    const pas = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -pasPage, PageUp: pasPage }[e.key];
+    if (pas) { e.preventDefault(); poser(bout, v[bout] + pas); }
+    else if (e.key === "Home") { e.preventDefault(); poser(bout, bout === "min" ? B0 : v.min); }
+    else if (e.key === "End") { e.preventDefault(); poser(bout, bout === "max" ? B1 : v.max); }
+  }));
+  // champs : la poignée suit pendant la frappe ; à la sortie, vide = borne, hors limites = ramené et expliqué
+  Object.entries(champs).forEach(([bout, el]) => {
+    el.addEventListener("input", () => {
+      const x = el.value.trim();
+      if (/^\d+$/.test(x) && +x >= (bout === "min" ? B0 : v.min) && +x <= (bout === "max" ? B1 : v.max)) { dire_(""); el.removeAttribute("aria-invalid"); poser(bout, +x, bout); }
+    });
+    el.addEventListener("change", () => {
+      const x = el.value.trim(), nom = el.labels[0].textContent;
+      el.removeAttribute("aria-invalid");
+      if (x === "") { dire_(""); return poser(bout, bout === "min" ? B0 : B1); }
+      if (!/^\d+$/.test(x)) { el.setAttribute("aria-invalid", "true"); dire_(`${nom} : écrivez un nombre entier, par exemple ${bout === "min" ? B0 : B1}.`); return afficher(); }
+      const lo = bout === "min" ? B0 : v.min, hi = bout === "max" ? B1 : v.max;
+      if (+x < lo || +x > hi) dire_(`${nom} : ${x}${unite} est hors limites, la valeur a été ramenée à ${lib(Math.max(lo, Math.min(+x, hi)))} (de ${lib(lo)} à ${lib(hi)} possible).`);
+      else dire_("");
+      poser(bout, +x);
+      appliquer(true);
+    });
+  });
+  afficher();
+  return {
+    poser(a, b) {
+      if (tenue || minuteur) return; // l'utilisateur est en train de bouger ce curseur
+      v.min = a === null ? B0 : Math.max(B0, Math.min(a, B1));
+      v.max = b === null ? B1 : Math.min(B1, Math.max(b, v.min));
+      afficher(boite.contains(document.activeElement) && document.activeElement.tagName === "INPUT" ? document.activeElement.dataset.bout : null);
+    },
+  };
 }
