@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://api.fontshare.com">
 <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=sentient@300,400&display=swap">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600&display=swap">
-<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="styles.css?v=2">
 </head>
 <body>
 <a class="evitement" href="#resultats">Aller aux résultats</a>
@@ -59,7 +59,6 @@
           <button type="button" class="onglet" data-vue="registre" aria-pressed="false">Registre</button>
         </div>
         <button type="button" id="export" class="lien-bouton">Exporter en CSV</button>
-        <button type="button" id="export-corr" class="lien-bouton">Télécharger mes corrections</button>
       </div>
     </div>
     <div id="liste" class="liste">
@@ -71,7 +70,7 @@
 
 <footer class="pied">
   <div class="conteneur">
-    <p>Transcription automatique par une IA de vision, à vérifier sur l’image. Archives : bureau de l’Enregistrement de Montbéliard, série Q, cote 15Q375. Projet Serd’UX, hackathon PSM 2026.</p>
+    <p>Transcription automatique par une IA de vision, à vérifier sur l’image. Archives : bureau de l’Enregistrement de Montbéliard, série Q, cote 15Q375. Projet Serd’UX, hackathon PSM 2026. <a href="admin.html">Espace de relecture</a></p>
   </div>
 </footer>
 
@@ -90,18 +89,7 @@
   </div>
 </dialog>
 
-<dialog id="edition" class="edition" aria-labelledby="ed-titre">
-  <form id="ed-form" method="dialog">
-    <h2 id="ed-titre">Corriger la fiche</h2>
-    <p class="aide">Les corrections sont gardées dans ce navigateur. Téléchargez-les ensuite (bouton près des résultats) et envoyez le fichier à l’équipe pour qu’elles entrent dans les données.</p>
-    <div id="ed-champs" class="ed-champs"></div>
-    <div class="ed-actions">
-      <button type="submit" class="bouton" value="annuler" formnovalidate>Annuler</button>
-      <button type="submit" class="bouton bouton-plein" value="enregistrer">Enregistrer la correction</button>
-    </div>
-  </form>
-</dialog>
 
-<script src="app.js"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>

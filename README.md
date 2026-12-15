@@ -23,6 +23,13 @@ Après une nouvelle lecture par l'IA, ou quand des fiches corrigées sont ajout�
 
 Le script fusionne toutes les fiches dans `data/index.json` (une fiche de `verite\` remplace celle de l'IA pour la même vue) et crée les images allégées dans `images/` (2 400 px de large, environ 130 Mo pour les 155 vues).
 
+## Deux parties
+
+- **Site public** (`index.html`) : consultable par tous, sans connexion. Recherche, fiches, registre, visionneuse, export CSV. Aucune correction possible.
+- **Espace de relecture** (`admin.html`, lien discret en bas de page) : les mêmes outils, plus « Corriger ou valider » et « Télécharger mes corrections ».
+
+Sur GitHub Pages, l'espace de relecture n'est pas protégé par un mot de passe : un site statique ne peut pas vérifier une identité. Il ne modifie rien en ligne (les corrections restent dans le navigateur de la personne), donc il n'y a pas de risque pour les données publiées. Une vraie connexion demanderait un serveur ou un service comme Supabase.
+
 ## Ce que fait le site
 
 - Recherche par nom, prénom ou commune, tolérante aux variantes d'orthographe (accents ignorés, une faute admise dès 4 lettres, deux dès 7), et par période de décès et statut. La recherche est dans l'adresse de la page : on peut la partager.

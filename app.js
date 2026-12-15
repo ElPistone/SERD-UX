@@ -15,8 +15,9 @@ const ABREV = { "7bre": "septembre", "8bre": "octobre", "9bre": "novembre", "xbr
 const CLE_CORR = "serdux-corrections";
 
 const $ = (s) => document.querySelector(s);
+const ADMIN = document.body.dataset.mode === "admin"; // la page publique ne montre ni correction ni brouillon local
 let fiches = [], resultats = [], affiches = 0, vue = "fiches";
-const corrections = JSON.parse(localStorage.getItem(CLE_CORR) || "{}");
+const corrections = ADMIN ? JSON.parse(localStorage.getItem(CLE_CORR) || "{}") : {};
 
 const cle = (f) => `${f.source.vue}-${f.source.ligne ?? "x" + f._i}`;
 const norm = (s) => (s ?? "").toString().normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
@@ -136,7 +137,7 @@ function carte(f) {
     <details class="brut"><summary>Transcription complète de la ligne</summary><p>${abreger(f.transcription_brute)}</p></details>
     <div class="actions">
       <button type="button" class="bouton" data-voir="${f.source.vue}" data-ligne="${f.source.ligne ?? ""}">Voir sur le registre</button>
-      <button type="button" class="lien-bouton" data-corriger="${id}">Corriger ou valider</button>
+      ${ADMIN ? `<button type="button" class="lien-bouton" data-corriger="${id}">Corriger ou valider</button>` : ""}
     </div>
   </article>`;
 }
@@ -146,7 +147,7 @@ function tableau(lot, entete) {
       <td class="num">${vueTxt(f.source.vue)}</td><td class="num">${f.source.ligne ?? ""}</td>
       ${CHAMPS.map(([k]) => `<td${f.incertain.includes(k) ? ' class="est-incertain"' : ""}>${k === "date_deces" ? esc(f.date_deces_texte || "") : f[k] == null ? "" : k === "etat_civil" ? ETAT_CIVIL[f[k]] || esc(f[k]) : abreger(f[k])}${f.incertain.includes(k) ? '<span class="incertain-court" title="lecture incertaine">?</span><span class="sr">, lecture incertaine</span>' : ""}</td>`).join("")}
       <td>${badge(f)}</td>
-      <td><button type="button" class="lien-bouton" data-voir="${f.source.vue}" data-ligne="${f.source.ligne ?? ""}">Image<span class="sr"> de la vue ${f.source.vue}</span></button></td>
+      <td><button type="button" class="lien-bouton" data-voir="${f.source.vue}" data-ligne="${f.source.ligne ?? ""}">Image<span class="sr"> de la vue ${f.source.vue}</span></button>${ADMIN ? `<button type="button" class="lien-bouton" data-corriger="${cle(f)}">Corriger<span class="sr"> la ligne ${f.source.ligne ?? ""} de la vue ${f.source.vue}</span></button>` : ""}</td>
     </tr>`).join("");
   if (!entete) return lignes;
   return `<div class="tableau-defile" tabindex="0" role="region" aria-label="Fiches en tableau, défilement horizontal">
@@ -212,7 +213,7 @@ function brancher() {
     if (corr) ouvrirEdition(corr.dataset.corriger, corr);
   });
   $("#export").addEventListener("click", exporter);
-  $("#export-corr").addEventListener("click", () => {
+  $("#export-corr")?.addEventListener("click", () => {
     const n = Object.keys(corrections).length;
     if (!n) { $("#compte").textContent = "Aucune correction enregistrée dans ce navigateur."; return; }
     telecharger(new Blob([JSON.stringify(corrections, null, 1)], { type: "application/json" }), "serdux-corrections.json");
@@ -233,7 +234,7 @@ function brancher() {
   });
   $("#vis-fermer").addEventListener("click", () => $("#visionneuse").close());
   $("#visionneuse").addEventListener("close", () => vis.retour?.focus());
-  $("#edition").addEventListener("close", enregistrer);
+  $("#edition")?.addEventListener("close", enregistrer);
 }
 
 // --- corrections (gardées dans le navigateur, faute de serveur) ---
