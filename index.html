@@ -7,7 +7,7 @@
 <meta name="description" content="Original rend consultables les tables des successions et absences du bureau de l’Enregistrement de Montbéliard (cote 15Q375) : chaque nom, chaque date, relié à la page d’origine.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="styles.css?v=9">
+<link rel="stylesheet" href="styles.css?v=10">
 </head>
 <body class="public">
 <a class="evitement" href="#q">Aller à la recherche</a>
@@ -19,9 +19,11 @@
         <li><a href="#q">Rechercher</a></li>
         <li><a href="#methode">La méthode</a></li>
         <li><a href="#frise">Les décès</a></li>
-        <li><a href="#communes">Les communes</a></li>
+        <li><a href="#communes">La carte</a></li>
+        <li><a href="#lecture">Aide à la lecture</a></li>
       </ul>
     </nav>
+    <button type="button" id="taille" class="taille" aria-pressed="false">Gros caractères</button>
   </div>
 </header>
 
@@ -35,13 +37,22 @@
           <div class="champ champ-q">
             <label for="q">Nom, prénom ou commune</label>
             <div class="champ-ligne">
-              <input id="q" name="q" type="search" autocomplete="off" spellcheck="false" placeholder="Ablitzer, Mettetal, Audincourt…">
+              <input id="q" name="q" type="search" list="liste-noms" autocomplete="off" spellcheck="false" placeholder="Ablitzer, Mettetal, Audincourt…" aria-describedby="aide-q">
               <button class="bouton bouton-plein" type="submit">Chercher</button>
             </div>
+            <p id="aide-q" class="aide-champ">Les fautes d’orthographe sont tolérées : « Amstutz » trouve aussi « Amstoutz ».</p>
           </div>
           <details class="affiner">
-            <summary>Affiner par période ou statut</summary>
+            <summary>Affiner par commune, métier, période ou statut</summary>
             <div class="champs-affiner">
+              <div class="champ">
+                <label for="commune">Commune du domicile</label>
+                <input id="commune" name="commune" type="text" list="liste-communes" autocomplete="off" spellcheck="false" placeholder="Audincourt">
+              </div>
+              <div class="champ">
+                <label for="metier">Métier</label>
+                <input id="metier" name="metier" type="text" list="liste-metiers" autocomplete="off" spellcheck="false" placeholder="cultivateur">
+              </div>
               <div class="champ">
                 <label for="de">Décès à partir de</label>
                 <input id="de" name="de" type="number" inputmode="numeric" min="1800" max="1970" placeholder="année">
@@ -59,8 +70,10 @@
                   <option value="corrige">Corrigée</option>
                 </select>
               </div>
+              <p class="champs-affiner-action"><button class="bouton" type="submit">Appliquer les filtres</button></p>
             </div>
           </details>
+          <datalist id="liste-noms"></datalist><datalist id="liste-communes"></datalist><datalist id="liste-metiers"></datalist>
         </form>
       </div>
 
@@ -85,16 +98,41 @@
           <button type="button" class="onglet" data-vue="fiches" aria-pressed="true">Fiches</button>
           <button type="button" class="onglet" data-vue="registre" aria-pressed="false">Registre</button>
         </div>
+        <div class="champ champ-tri">
+          <label for="tri">Trier par</label>
+          <select id="tri">
+            <option value="">Pertinence</option>
+            <option value="nom">Nom, de A à Z</option>
+            <option value="date">Date du décès, la plus ancienne d’abord</option>
+            <option value="-date">Date du décès, la plus récente d’abord</option>
+            <option value="age">Âge, le plus jeune d’abord</option>
+            <option value="-age">Âge, le plus âgé d’abord</option>
+            <option value="commune">Commune, de A à Z</option>
+            <option value="vue">Ordre du registre</option>
+          </select>
+        </div>
         <button type="button" id="export" class="lien-bouton">Exporter en CSV</button>
       </div>
     </div>
     <div id="filtres" class="filtres" hidden></div>
     <p id="message" class="message" role="status" aria-live="polite"></p>
     <p class="avertissement"><strong>Transcription automatique, à vérifier.</strong> Les fiches « À vérifier » ont été lues par une IA : comparez-les avec l’image du registre avant de les citer. Une <svg class="doute-icone" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="7"/><path d="M6.1 6.2a1.9 1.9 0 1 1 2.7 1.7c-.5.3-.8.6-.8 1.2v.5M8 11.4v.2"/></svg> marque une lecture incertaine.</p>
-    <div id="liste" class="liste">
-      <noscript><p class="etat">Cette recherche a besoin de JavaScript. Les données brutes sont dans <a href="data/index.json">data/index.json</a>.</p></noscript>
+    <div class="resultats-corps">
+      <div class="resultats-liste">
+        <div id="liste" class="liste">
+          <noscript><p class="etat">Cette recherche a besoin de JavaScript. Les données brutes sont dans <a href="data/index.json">data/index.json</a>.</p></noscript>
+        </div>
+        <p id="plus-zone" class="plus-zone" hidden><button type="button" id="plus" class="bouton">Afficher plus de résultats</button></p>
+      </div>
+      <aside id="source" class="source-panneau" aria-labelledby="source-titre" hidden>
+        <div class="source-tete">
+          <h3 id="source-titre" tabindex="-1">Sur le registre</h3>
+          <button type="button" id="source-fermer" class="lien-bouton">Fermer<span class="sr"> l’extrait du registre</span></button>
+        </div>
+        <div id="source-corps"></div>
+      </aside>
     </div>
-    <p id="plus-zone" class="plus-zone" hidden><button type="button" id="plus" class="bouton">Afficher plus de résultats</button></p>
+    <p id="source-annonce" class="sr" aria-live="polite"></p>
   </section>
 
   <div class="vitrine">
@@ -127,8 +165,42 @@
     </section>
 
     <section id="communes" tabindex="-1" class="communes conteneur" aria-labelledby="titre-communes">
-      <h2 id="titre-communes" class="titre-section">Les communes les plus présentes</h2>
-      <ol id="communes-liste" class="communes-liste"></ol>
+      <h2 id="titre-communes" class="titre-section">D’où venaient les défunts</h2>
+      <div class="communes-grille">
+        <figure class="carte-cadre">
+          <div id="carte" class="carte"></div>
+          <figcaption><span id="carte-legende" class="carte-legende"></span> Fond : contours des communes, geo.api.gouv.fr (IGN, INSEE), Licence Ouverte.</figcaption>
+        </figure>
+        <div>
+          <h3 class="communes-sous-titre">Les dix communes les plus présentes</h3>
+          <ol id="communes-liste" class="communes-liste"></ol>
+        </div>
+      </div>
+    </section>
+
+    <section id="lecture" tabindex="-1" class="lecture conteneur" aria-labelledby="titre-lecture">
+      <h2 id="titre-lecture" class="titre-section">Lire l’écriture du registre</h2>
+      <p class="section-phrase">Les commis de 1855 écrivaient vite. Voici leurs abréviations, et chaque lettre telle qu’ils la traçaient.</p>
+      <div class="lecture-grille">
+        <div>
+          <h3>Les abréviations</h3>
+          <dl class="glossaire">
+            <div><dt>7bre, 8bre, 9bre, xbre</dt><dd>septembre, octobre, novembre, décembre (du latin sept, huit, neuf et dix)</dd></div>
+            <div><dt>id, idem</dt><dd>comme la ligne du dessus</dd></div>
+            <div><dt>vve</dt><dd>veuve</dd></div>
+            <div><dt>cult, cultr</dt><dd>cultivateur</dd></div>
+            <div><dt>+</dt><dd>décédé, mort à</dd></div>
+            <div><dt>né à, née à</dt><dd>lieu de naissance, quand il diffère du domicile</dd></div>
+          </dl>
+          <p class="aide-champ">Dans les fiches, une abréviation soulignée en pointillé s’explique au survol, au toucher ou au clavier.</p>
+        </div>
+        <div>
+          <h3>L’alphabet du registre</h3>
+          <p>Chaque lettre est découpée au début d’un vrai nom du registre, à côté de la lettre d’aujourd’hui.</p>
+          <p><button type="button" id="lire-alphabet" class="bouton">Afficher l’alphabet manuscrit</button></p>
+          <ol id="alphabet" class="alphabet" aria-label="Alphabet manuscrit du registre" hidden></ol>
+        </div>
+      </div>
     </section>
 
     <section class="appel conteneur" aria-labelledby="titre-appel">
@@ -164,7 +236,30 @@
   <p id="vis-annonce" class="sr" aria-live="polite"></p>
 </dialog>
 
-<script src="data/index.js?v=9" defer></script>
-<script src="app.js?v=9" defer></script>
+<dialog id="proposition" class="edition" aria-labelledby="prop-titre">
+  <form id="prop-form" novalidate>
+    <h2 id="prop-titre">Proposer une correction</h2>
+    <div id="prop-contexte"></div>
+    <div id="prop-ligne" class="prop-ligne"></div>
+    <div class="champ">
+      <label for="prop-valeur">Ce que vous lisez sur le registre</label>
+      <input id="prop-valeur" type="text" autocomplete="off" spellcheck="false" aria-describedby="prop-erreur">
+      <p id="prop-erreur" class="erreur" hidden></p>
+    </div>
+    <div class="champ">
+      <label for="prop-nom">Votre nom ou pseudonyme (facultatif)</label>
+      <input id="prop-nom" type="text" autocomplete="nickname">
+    </div>
+    <p class="aide-champ">Votre proposition s’ouvre dans un ticket GitHub (un compte gratuit est nécessaire) pour qu’un relecteur la valide. La fiche ne change qu’après cette relecture.</p>
+    <div class="ed-actions">
+      <button type="button" id="prop-annuler" class="lien-bouton">Annuler</button>
+      <button type="submit" class="bouton bouton-plein">Envoyer la proposition</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="data/index.js?v=10" defer></script>
+<script src="data/geo.js?v=10" defer></script>
+<script src="app.js?v=10" defer></script>
 </body>
 </html>

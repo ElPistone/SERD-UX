@@ -23,11 +23,25 @@ Après une nouvelle lecture par l'IA, ou quand des fiches corrigées sont ajout�
 "%LOCALAPPDATA%\Programs\Python\Python312\python.exe" construire.py
 ```
 
-Le script fusionne toutes les fiches dans `data/index.json` (une fiche de `verite\` remplace celle de l'IA pour la même vue) et crée les images allégées dans `images/` (2 400 px de large, environ 130 Mo pour les 155 vues).
+Le script fusionne toutes les fiches dans `data/index.json` (une fiche de `verite\` remplace celle de l'IA pour la même vue ; si elle est validée ou corrigée, ce que l'IA avait lu est gardé dans `lecture_ia` pour être affiché à côté) et crée les images allégées dans `images/` (2 400 px de large, environ 130 Mo pour les 155 vues).
+
+Le fond de carte (`data/geo.json` et `data/geo.js`) se refait une seule fois, réseau requis, avec `geographie.py` (API Découpage administratif, geo.api.gouv.fr, Licence Ouverte).
+
+## Critères du hackathon, point par point
+
+| Critère | Où le voir |
+|---|---|
+| MUST Recherche tolérante | « Amstutz » trouve « Amstoutz » ; fautes admises, puis même prononciation (Schmitt, Chmit) |
+| MUST Retour à la source | « Voir sur le registre », ou un clic sur une ligne du tableau : la zone de la page s'affiche **à côté** (écran large) ou en grand (téléphone) |
+| MUST Deux vues | Fiches pour le grand public, Registre avec les colonnes dans l'ordre de la double page |
+| BONUS Aide à la lecture | Abréviations expliquées dans les fiches, glossaire et alphabet manuscrit (section « Aide à la lecture ») |
+| BONUS Carte et frise | Carte des domiciles, frise des décès ; filtres commune, métier, année, statut ; tri par nom, date, âge, commune, ordre du registre |
+| BONUS Correction participative | Un crayon « Proposer une correction » sur chaque champ ; on voit ce que l'IA a lu et ce qu'un humain a validé |
+| Gros caractères | Bouton en haut de chaque page, retenu d'une visite à l'autre |
 
 ## Deux parties
 
-- **Site public** (`index.html`) : consultable par tous, sans connexion. Accueil (méthode, frise des décès, communes), recherche, fiches, registre, visionneuse, export CSV. Aucune correction possible.
+- **Site public** (`index.html`) : consultable par tous, sans connexion. Accueil (méthode, frise des décès, carte, aide à la lecture), recherche, fiches, registre, extrait du registre à côté, visionneuse, export CSV, propositions de correction (envoyées aux relecteurs, jamais appliquées directement).
 - **Espace de relecture** (`admin.html`, lien en bas de page) : même en-tête, bandeau « Mode relecture », plus la correction, la validation, l'import et le téléchargement des corrections.
 
 Sur GitHub Pages, l'espace de relecture n'est pas protégé par un mot de passe : un site statique ne peut pas vérifier une identité. Il ne modifie rien en ligne, car les corrections restent dans le navigateur de la personne.
@@ -35,18 +49,25 @@ Sur GitHub Pages, l'espace de relecture n'est pas protégé par un mot de passe 
 ## Ce que fait le site
 
 **Recherche**
-- Par nom, prénom ou commune, tolérante aux variantes d'orthographe (accents ignorés, une faute admise dès 4 lettres, deux dès 7), par période de décès et par statut (avec le nombre de fiches de chaque statut ; un statut vide est désactivé).
+- Par nom, prénom ou commune, tolérante aux variantes d'orthographe (accents ignorés, une faute admise dès 4 lettres, deux dès 7, puis même prononciation), avec suggestions des noms du registre pendant la frappe.
+- Filtres dans « Affiner » : commune du domicile (suggestions ; « Vx Charmont » ou « Voujaucourt » sont rapprochés de la commune officielle), métier (suggestions), période de décès, statut (avec le nombre de fiches de chaque statut ; un statut vide est désactivé).
+- « Trier par » : pertinence, nom, date du décès (dans les deux sens), âge (dans les deux sens), commune, ordre du registre. Le tri est dans l'adresse et marche aussi dans les en-têtes du tableau.
 - Tri par pertinence : nom identique d'abord, puis début de mot, puis graphies de plus en plus éloignées. Le compteur le dit : « 12 fiches : 10 exactes, 2 graphies proches ».
 - Filtres actifs affichés en pastilles, chacune retirable, et « Effacer la recherche ».
 - Sans résultat, le site dit pourquoi : années inversées (bouton pour les remettre dans l'ordre), statut encore vide, ou nom introuvable avec les 3 noms les plus proches du registre.
 - La recherche est dans l'adresse de la page : un lien partagé ouvre directement les résultats, l'accueil replié.
 
 **Affichage**
-- **Fiches** pour le grand public, **Registre** en tableau pour les spécialistes, triable par colonne (en-têtes cliquables).
+- **Fiches** pour le grand public, **Registre** en tableau pour les spécialistes, colonnes dans l'ordre de la double page (N°, nom, prénoms, profession, domicile, âge, date, situation, héritiers), triable par colonne.
+- Chaque fiche dit qui l'a lue : « Lue par l'IA, pas encore relue », ou « Validée par … le … ». Un champ corrigé montre ce que l'IA avait lu.
 - Un seul avertissement « Transcription automatique, à vérifier » en tête des résultats ; les champs incertains portent une petite icône et le mot « incertain » (lu « lecture incertaine » dans le tableau par les lecteurs d'écran).
 - Dates en clair partout, la forme écrite du registre en dessous, plus petite.
 - Les abréviations du registre (7bre, 9bre, id…) s'expliquent au survol, au focus clavier et au toucher ; Échap ferme l'explication.
 - « Page 86 du registre (vue 086) » : la vue est le numéro de la double page numérisée.
+
+**Retour à la source, à côté**
+- Sur écran large (1 200 px et plus), « Voir sur le registre » ou un clic sur une ligne du tableau ouvre, à droite de la liste, la zone de la double page : page de gauche et page de droite, la ligne marquée d'une bande. La liste reste visible ; la fiche choisie est entourée. « Ouvrir la page entière » ouvre la visionneuse. Au clavier, le focus suit l'extrait, « Fermer » le rend au bouton.
+- Sur téléphone et tablette, le même bouton ouvre directement la visionneuse.
 
 **Visionneuse**
 - « Voir sur le registre » ouvre la double page, zoomée sur la ligne de la fiche et surlignée par une bande qui suit le zoom et le déplacement. Les lecteurs d'écran entendent « Ligne 5 surlignée ». Boutons « Voir toute la page » et « Revenir à la ligne ».
@@ -54,7 +75,16 @@ Sur GitHub Pages, l'espace de relecture n'est pas protégé par un mot de passe 
 
 **Accueil**
 - Frise des décès par mois : années calculées depuis les données, 12 barres exactement sous chaque année, valeur du mois au survol, au toucher et au clavier (flèches), tableau équivalent pour les lecteurs d'écran. Un clic sur une année ouvre ses fiches.
-- Communes les plus présentes : le clic ouvre un filtre exact sur la commune (`?commune=`), et le nombre affiché est celui que donne le clic.
+- Carte des domiciles : contours des communes de Pays de Montbéliard Agglomération, un disque par commune dont la surface suit le nombre de fiches ; un clic sur un disque ouvre ses fiches. La légende dit combien de fiches sont placées et lesquelles ne le sont pas.
+- Les dix communes les plus présentes, à côté de la carte : le clic ouvre le même filtre, et le nombre affiché est celui que donne le clic.
+- Aide à la lecture : glossaire des abréviations et alphabet manuscrit (une lettre par nom réel, découpée dans le registre, chargée à la demande).
+
+**Correction participative** (page publique)
+- Un crayon « Proposer une correction » sur chaque champ de chaque fiche. La fenêtre montre ce que l'IA a lu, ce qu'un humain a validé, et la ligne du registre.
+- La proposition s'ouvre en ticket GitHub prérempli pour les relecteurs (un compte GitHub gratuit est nécessaire) ; elle reste affichée « en attente de relecture » dans le navigateur. Rien ne change sur la fiche avant la relecture.
+
+**Gros caractères**
+- Bouton en haut de la page : tout le texte passe de 16 à 20 px, la mise en page suit, le choix est retenu.
 - Coût réel mesuré : 13,74 $ pour 154 doubles pages en lecture groupée, soit 0,09 $ par double page.
 
 **Relecture** (`admin.html`)
@@ -68,11 +98,13 @@ Sur GitHub Pages, l'espace de relecture n'est pas protégé par un mot de passe 
 
 ## Accessibilité vérifiée
 
-axe-core (règles wcag2a, wcag2aa, wcag21aa, wcag22aa et best-practice) ne trouve aucune violation sur l'accueil, les résultats en Fiches et en Registre, la visionneuse, l'espace de relecture et le formulaire de correction. Aucun débordement horizontal à 375, 768, 1366 et 1920 px. Parcours testés au clavier seul : recherche, visionneuse (ouverture, zoom, fermeture avec retour du focus), correction complète.
+axe-core (règles wcag2a, wcag2aa, wcag21aa, wcag22aa et best-practice) ne trouve aucune violation sur l'accueil (avec carte et alphabet), les résultats en Fiches et en Registre, l'extrait à côté, la visionneuse, la fenêtre de proposition, l'accueil en gros caractères sur téléphone, l'espace de relecture et le formulaire de correction. Aucun débordement horizontal à 375, 768, 1366 et 1920 px. Parcours testés au clavier seul : recherche, visionneuse (ouverture, zoom, fermeture avec retour du focus), correction complète.
 
 ## Limites connues
 
 - Les corrections restent dans le navigateur de la personne : il faut les télécharger et les reporter dans `prepares\verite\`. Le passage à Supabase demande de créer la table, une règle d'accès et une vraie connexion des relecteurs.
+- La proposition de correction passe par GitHub : sans compte, on peut la noter mais pas l'envoyer.
+- Environ 80 % des fiches sont placées sur la carte ; les domiciles illisibles, abrégés autrement ou hors de la région restent listés en légende.
 - La position de la ligne sur l'image est estimée d'après son rang sur la page (marges mesurées sur 4 vues : première ligne à 13 %, dernière à 97 %, 21 lignes par page). Sur une page mal cadrée ou à lignes irrégulières, la bande peut être décalée d'une ligne.
 - Sur une fiche corrigée, la recherche utilise encore le nom d'origine (la correction ne change que l'affichage).
 - Les tests ont tourné sur Edge (Chromium). Le pincement a été simulé, pas essayé sur un vrai téléphone.
@@ -82,4 +114,5 @@ axe-core (règles wcag2a, wcag2aa, wcag21aa, wcag22aa et best-practice) ne trouv
 - `index.html` (public), `admin.html` (relecture), `styles.css`, `app.js` : le site.
 - `fonts/`, `favicon.svg` : polices et icône.
 - `tokens.css`, `base.css` : couleurs, tailles et règles de base.
+- `geographie.py` : génère `data/geo.json` et `data/geo.js` (fond de carte).
 - `construire.py` : génère `data/index.json`, `data/index.js` (avec la position estimée de chaque ligne) et `images/`.

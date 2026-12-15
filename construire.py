@@ -16,6 +16,7 @@ LARGEUR_WEB = 2400  # assez pour lire l'écriture au zoom, ~0,5 Mo par vue
 # Position estimée des lignes (en % de la hauteur de l'image), mesurée sur les vues 002, 050, 086 et 120 :
 # la première ligne commence vers 13 %, la 21e finit vers 97 %. Une page pleine compte 21 lignes.
 MARGE_HAUT, MARGE_BAS, LIGNES_PAR_PAGE = 13.0, 97.0, 21
+CHAMPS_LUS = ["nom", "prenoms", "age", "profession", "etat_civil", "domicile", "date_deces", "heritiers"]
 
 
 def positionner(fiches_vue):
@@ -32,7 +33,17 @@ def main():
     fiches = []
     for f in sorted((PREP / "fiches").glob("15Q375_*.json")):
         verite = PREP / "verite" / f.name
-        fiches += positionner(json.loads((verite if verite.exists() else f).read_text(encoding="utf-8")))
+        lues = json.loads(f.read_text(encoding="utf-8"))
+        if verite.exists():
+            # fiche relue par un humain : on garde ce que l'IA avait lu pour chaque champ changé, pour l'afficher à côté
+            ia = {x["source"]["ligne"]: x for x in lues}
+            lues = json.loads(verite.read_text(encoding="utf-8"))
+            for x in lues:
+                avant = ia.get(x["source"]["ligne"], {})
+                ecarts = {k: avant.get(k) for k in CHAMPS_LUS if k in avant and avant.get(k) != x.get(k)}
+                if ecarts and x.get("validation", {}).get("statut") in ("valide", "corrige"):
+                    x["lecture_ia"] = ecarts
+        fiches += positionner(lues)
     (ICI / "data").mkdir(exist_ok=True)
     (ICI / "data" / "index.json").write_text(json.dumps(fiches, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     # même contenu en script : le site marche aussi en double-cliquant sur index.html (le navigateur bloque fetch en file://)
