@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Serd’UX, successions et absences de Montbéliard</title>
+<meta name="description" content="Recherche dans la table des successions et absences du bureau de l’Enregistrement de Montbéliard, cote 15Q375.">
+<link rel="preconnect" href="https://api.fontshare.com">
+<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=sentient@300,400&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="evitement" href="#resultats">Aller aux résultats</a>
+<header class="barre">
+  <div class="conteneur barre-int">
+    <p class="marque"><a href="./">Serd’UX</a></p>
+    <p class="cote">Table des successions et absences, bureau de Montbéliard, cote 15Q375</p>
+  </div>
+</header>
+
+<main class="conteneur">
+  <form id="recherche" class="recherche" role="search" action="./" method="get">
+    <h1>Chercher une personne dans le registre</h1>
+    <p class="aide">Nom, prénom ou commune. L’orthographe du registre varie : la recherche accepte les graphies proches.</p>
+    <div class="champs">
+      <div class="champ champ-q">
+        <label for="q">Nom, prénom ou commune</label>
+        <input id="q" name="q" type="search" autocomplete="off" spellcheck="false" placeholder="ex. Ablitzer, Allenjoie">
+      </div>
+      <div class="champ">
+        <label for="de">Décès à partir de</label>
+        <input id="de" name="de" type="number" inputmode="numeric" min="1800" max="1970" placeholder="année">
+      </div>
+      <div class="champ">
+        <label for="a">jusqu’à</label>
+        <input id="a" name="a" type="number" inputmode="numeric" min="1800" max="1970" placeholder="année">
+      </div>
+      <div class="champ">
+        <label for="statut">Statut</label>
+        <select id="statut" name="statut">
+          <option value="">Tous</option>
+          <option value="a_verifier">À vérifier</option>
+          <option value="valide">Validée</option>
+          <option value="corrige">Corrigée</option>
+        </select>
+      </div>
+      <button class="bouton" type="submit">Chercher</button>
+    </div>
+  </form>
+
+  <section id="resultats" class="resultats" aria-labelledby="titre-resultats" tabindex="-1">
+    <div class="entete-resultats">
+      <h2 id="titre-resultats">Résultats</h2>
+      <p id="compte" class="compte" role="status" aria-live="polite">Chargement des fiches…</p>
+      <div class="outils">
+        <div class="onglets" role="group" aria-label="Affichage">
+          <button type="button" class="onglet" data-vue="fiches" aria-pressed="true">Fiches</button>
+          <button type="button" class="onglet" data-vue="registre" aria-pressed="false">Registre</button>
+        </div>
+        <button type="button" id="export" class="lien-bouton">Exporter en CSV</button>
+        <button type="button" id="export-corr" class="lien-bouton">Télécharger mes corrections</button>
+      </div>
+    </div>
+    <div id="liste" class="liste">
+      <noscript><p class="etat">Cette recherche a besoin de JavaScript. Les données brutes sont dans <a href="data/index.json">data/index.json</a>.</p></noscript>
+    </div>
+    <p id="plus-zone" class="plus-zone" hidden><button type="button" id="plus" class="bouton">Afficher plus de résultats</button></p>
+  </section>
+</main>
+
+<footer class="pied">
+  <div class="conteneur">
+    <p>Transcription automatique par une IA de vision, à vérifier sur l’image. Archives : bureau de l’Enregistrement de Montbéliard, série Q, cote 15Q375. Projet Serd’UX, hackathon PSM 2026.</p>
+  </div>
+</footer>
+
+<dialog id="visionneuse" class="visionneuse" aria-labelledby="vis-titre">
+  <div class="vis-barre">
+    <h2 id="vis-titre">Vue</h2>
+    <div class="vis-outils">
+      <button type="button" class="bouton" data-zoom="-1" aria-label="Dézoomer">−</button>
+      <button type="button" class="bouton" data-zoom="0">Ajuster</button>
+      <button type="button" class="bouton" data-zoom="1" aria-label="Zoomer">+</button>
+      <button type="button" class="bouton" id="vis-fermer">Fermer</button>
+    </div>
+  </div>
+  <p class="vis-aide">Faites glisser pour déplacer, molette ou boutons pour zoomer. La ligne se lit de la page gauche à la page droite, à la même hauteur.</p>
+  <div id="vis-cadre" class="vis-cadre" tabindex="0" aria-label="Image du registre, flèches pour déplacer">
+  </div>
+</dialog>
+
+<dialog id="edition" class="edition" aria-labelledby="ed-titre">
+  <form id="ed-form" method="dialog">
+    <h2 id="ed-titre">Corriger la fiche</h2>
+    <p class="aide">Les corrections sont gardées dans ce navigateur. Téléchargez-les ensuite (bouton près des résultats) et envoyez le fichier à l’équipe pour qu’elles entrent dans les données.</p>
+    <div id="ed-champs" class="ed-champs"></div>
+    <div class="ed-actions">
+      <button type="submit" class="bouton" value="annuler" formnovalidate>Annuler</button>
+      <button type="submit" class="bouton bouton-plein" value="enregistrer">Enregistrer la correction</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
