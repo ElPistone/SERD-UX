@@ -11,7 +11,9 @@ cd /d "%USERPROFILE%\Downloads\Images d'archives\prepares\site"
 "%LOCALAPPDATA%\Programs\Python\Python312\python.exe" -m http.server 8765
 ```
 
-Puis ouvrir http://localhost:8765 dans le navigateur. Double-cliquer sur `index.html` ne marche pas : le navigateur refuse alors de charger les fiches.
+Puis ouvrir http://localhost:8765 dans le navigateur.
+
+Plus simple encore : double-cliquer sur `index.html` (ou `admin.html`). Tout marche sans rien installer, tant que les dossiers `data` et `images` restent à côté.
 
 ## Mettre à jour les données
 

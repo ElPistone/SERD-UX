@@ -289,8 +289,7 @@ function telecharger(blob, nom) {
   URL.revokeObjectURL(a.href);
 }
 
-fetch("data/index.json")
-  .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+(window.FICHES ? Promise.resolve(window.FICHES) : fetch("data/index.json").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }))
   .then((data) => {
     fiches = data.map((f, i) => ({ ...f, _i: i, _mots: norm([f.nom, f.prenoms, f.domicile].join(" ")).split(" ").filter(Boolean) }));
     brancher();
@@ -298,5 +297,5 @@ fetch("data/index.json")
   })
   .catch(() => {
     $("#compte").textContent = "";
-    $("#liste").innerHTML = `<div class="etat"><p><strong>Les fiches n'ont pas pu être chargées.</strong></p><p>Ouvrez le site par un serveur (voir le README), pas en double-cliquant sur le fichier, puis rechargez la page.</p></div>`;
+    $("#liste").innerHTML = `<div class="etat"><p><strong>Les fiches n'ont pas pu être chargées.</strong></p><p>Vérifiez que le dossier data est bien à côté de index.html, puis rechargez la page.</p></div>`;
   });

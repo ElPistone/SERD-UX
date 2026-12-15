@@ -22,6 +22,8 @@ def main():
         fiches += json.loads((verite if verite.exists() else f).read_text(encoding="utf-8"))
     (ICI / "data").mkdir(exist_ok=True)
     (ICI / "data" / "index.json").write_text(json.dumps(fiches, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    # même contenu en script : le site marche aussi en double-cliquant sur index.html (le navigateur bloque fetch en file://)
+    (ICI / "data" / "index.js").write_text("window.FICHES=" + json.dumps(fiches, ensure_ascii=False, separators=(",", ":")) + ";", encoding="utf-8")
     print(f"{len(fiches)} fiches -> data/index.json")
 
     (ICI / "images").mkdir(exist_ok=True)
