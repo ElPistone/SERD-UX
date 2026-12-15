@@ -3,53 +3,80 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Serd’UX, successions et absences de Montbéliard</title>
-<meta name="description" content="Recherche dans la table des successions et absences du bureau de l’Enregistrement de Montbéliard, cote 15Q375.">
+<title>Original, les registres de Montbéliard lisibles par tous</title>
+<meta name="description" content="Original rend consultables les tables des successions et absences du bureau de l’Enregistrement de Montbéliard (cote 15Q375) : chaque nom, chaque date, relié à la page d’origine.">
 <link rel="preconnect" href="https://api.fontshare.com">
 <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=sentient@300,400&display=swap">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=3">
+<link rel="stylesheet" href="styles.css?v=6">
 </head>
-<body>
-<a class="evitement" href="#resultats">Aller aux résultats</a>
-<header class="barre">
+<body class="public">
+<a class="evitement" href="#q">Aller à la recherche</a>
+<header class="barre barre-sombre">
   <div class="conteneur barre-int">
-    <p class="marque"><a href="./">Serd’UX</a></p>
-    <p class="cote">Table des successions et absences, bureau de Montbéliard, cote 15Q375</p>
+    <p class="marque"><a href="./">Original</a></p>
+    <nav aria-label="Sections">
+      <ul class="nav">
+        <li><a href="#methode">La méthode</a></li>
+        <li><a href="#frise">Les décès</a></li>
+        <li><a href="#communes">Les communes</a></li>
+      </ul>
+    </nav>
   </div>
 </header>
 
-<main class="conteneur">
-  <form id="recherche" class="recherche" role="search" action="./" method="get">
-    <h1>Chercher une personne dans le registre</h1>
-    <p class="aide">Nom, prénom ou commune. L’orthographe du registre varie : la recherche accepte les graphies proches.</p>
-    <div class="champs">
-      <div class="champ champ-q">
-        <label for="q">Nom, prénom ou commune</label>
-        <input id="q" name="q" type="search" autocomplete="off" spellcheck="false" placeholder="ex. Ablitzer, Allenjoie">
+<main>
+  <section class="hero" aria-labelledby="titre-hero">
+    <div class="conteneur hero-grille">
+      <div class="hero-texte">
+        <h1 id="titre-hero" class="hero-titre"><span id="total-vies">2 957</span> vies sorties des registres</h1>
+        <p class="hero-phrase">Les successions de Montbéliard, lues par une IA, vérifiables sur l’original.</p>
+        <form id="recherche" class="recherche-hero" role="search" action="./" method="get">
+          <div class="champ champ-q">
+            <label for="q">Nom, prénom ou commune</label>
+            <div class="champ-ligne">
+              <input id="q" name="q" type="search" autocomplete="off" spellcheck="false" placeholder="Ablitzer, Mettetal, Audincourt…">
+              <button class="bouton bouton-plein" type="submit">Chercher</button>
+            </div>
+          </div>
+          <details class="affiner">
+            <summary>Affiner par période ou statut</summary>
+            <div class="champs-affiner">
+              <div class="champ">
+                <label for="de">Décès à partir de</label>
+                <input id="de" name="de" type="number" inputmode="numeric" min="1800" max="1970" placeholder="année">
+              </div>
+              <div class="champ">
+                <label for="a">jusqu’à</label>
+                <input id="a" name="a" type="number" inputmode="numeric" min="1800" max="1970" placeholder="année">
+              </div>
+              <div class="champ">
+                <label for="statut">Statut</label>
+                <select id="statut" name="statut">
+                  <option value="">Tous</option>
+                  <option value="a_verifier">À vérifier</option>
+                  <option value="valide">Validée</option>
+                  <option value="corrige">Corrigée</option>
+                </select>
+              </div>
+            </div>
+          </details>
+        </form>
       </div>
-      <div class="champ">
-        <label for="de">Décès à partir de</label>
-        <input id="de" name="de" type="number" inputmode="numeric" min="1800" max="1970" placeholder="année">
-      </div>
-      <div class="champ">
-        <label for="a">jusqu’à</label>
-        <input id="a" name="a" type="number" inputmode="numeric" min="1800" max="1970" placeholder="année">
-      </div>
-      <div class="champ">
-        <label for="statut">Statut</label>
-        <select id="statut" name="statut">
-          <option value="">Tous</option>
-          <option value="a_verifier">À vérifier</option>
-          <option value="valide">Validée</option>
-          <option value="corrige">Corrigée</option>
-        </select>
-      </div>
-      <button class="bouton" type="submit">Chercher</button>
-    </div>
-  </form>
 
-  <section id="resultats" class="resultats" aria-labelledby="titre-resultats" tabindex="-1">
+      <figure class="loupe" aria-label="Une page du registre et ce que l’IA y a lu">
+        <div class="loupe-scan" role="img" aria-label="Extrait manuscrit de la vue 2 du registre 15Q375">
+          <span class="loupe-bande" aria-hidden="true"></span>
+        </div>
+        <ol id="loupe-noms" class="loupe-noms" aria-label="Noms lus sur cette page">
+          <li>Antoine</li><li>Ablitzer</li><li>Ancel</li><li>Obry</li>
+        </ol>
+        <figcaption>Vue 002, 1855. À gauche la page, à droite ce que l’IA a lu. <button type="button" id="loupe-pause" class="lien-bouton lien-clair" aria-pressed="false">Mettre en pause</button></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="resultats" class="resultats conteneur" aria-labelledby="titre-resultats" tabindex="-1">
     <div class="entete-resultats">
       <h2 id="titre-resultats">Résultats</h2>
       <p id="compte" class="compte" role="status" aria-live="polite">Chargement des fiches…</p>
@@ -66,11 +93,53 @@
     </div>
     <p id="plus-zone" class="plus-zone" hidden><button type="button" id="plus" class="bouton">Afficher plus de résultats</button></p>
   </section>
+
+  <div class="vitrine">
+    <section id="methode" class="methode conteneur" aria-labelledby="titre-methode">
+      <h2 id="titre-methode" class="titre-section">Du manuscrit à la fiche, en trois temps</h2>
+      <ol class="etapes">
+        <li class="etape">
+          <p class="etape-chiffre">155</p>
+          <h3>Les pages sont redressées</h3>
+          <p>Chaque double page du registre 15Q375 est recadrée, redressée et contrastée, sans toucher à l’original numérisé.</p>
+        </li>
+        <li class="etape">
+          <p class="etape-chiffre">50 s</p>
+          <h3>Une IA lit chaque ligne</h3>
+          <p>Nom, âge, domicile, date du décès, héritiers : environ 50 secondes et 0,09 $ par double page. Les doutes sont signalés, pas cachés.</p>
+        </li>
+        <li class="etape">
+          <p class="etape-chiffre">1 clic</p>
+          <h3>Tout se vérifie sur l’original</h3>
+          <p>Chaque fiche ouvre la page manuscrite d’où elle vient. Les relecteurs corrigent et valident dans l’espace de relecture.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section id="frise" class="frise conteneur" aria-labelledby="titre-frise">
+      <h2 id="titre-frise" class="titre-section">Les décès, mois par mois</h2>
+      <p id="frise-resume" class="section-phrase">Chaque barre est un mois. Survolez-la, ou cliquez pour voir les fiches.</p>
+      <div id="frise-graphe" class="frise-graphe"></div>
+    </section>
+
+    <section id="communes" class="communes conteneur" aria-labelledby="titre-communes">
+      <h2 id="titre-communes" class="titre-section">Les communes les plus présentes</h2>
+      <ol id="communes-liste" class="communes-liste"></ol>
+    </section>
+
+    <section class="appel conteneur" aria-labelledby="titre-appel">
+      <h2 id="titre-appel" class="titre-section">Le registre suivant attend</h2>
+      <p class="section-phrase">La série Q couvre 1824 à 1968. La même chaîne peut lire chaque table, une à une.</p>
+      <p><a class="bouton bouton-plein" href="#q">Chercher un nom</a></p>
+    </section>
+  </div>
 </main>
 
 <footer class="pied">
-  <div class="conteneur">
-    <p>Transcription automatique par une IA de vision, à vérifier sur l’image. Archives : bureau de l’Enregistrement de Montbéliard, série Q, cote 15Q375. Projet Serd’UX, hackathon PSM 2026. <a href="admin.html">Espace de relecture</a></p>
+  <div class="conteneur pied-grille">
+    <p class="marque">Original</p>
+    <p>Transcription automatique par une IA de vision, à vérifier sur l’image. Archives : bureau de l’Enregistrement de Montbéliard, série Q, cote 15Q375. Hackathon PSM 2026.</p>
+    <p><a href="admin.html">Espace de relecture</a></p>
   </div>
 </footer>
 
@@ -89,8 +158,7 @@
   </div>
 </dialog>
 
-
-<script src="data/index.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<script src="data/index.js?v=6"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

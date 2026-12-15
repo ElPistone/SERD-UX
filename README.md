@@ -1,4 +1,4 @@
-# Serd'UX, interface de recherche
+# Original, interface de recherche
 
 Recherche dans la table des successions et absences du bureau de l'Enregistrement de Montbéliard (cote 15Q375), transcrite par une IA de vision. Site statique (HTML, CSS, JavaScript natif), sans serveur ni dépendance : il se publie tel quel sur GitHub Pages.
 

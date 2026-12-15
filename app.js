@@ -1,5 +1,5 @@
 "use strict";
-// Serd'UX : recherche dans les fiches (data/index.json), visionneuse, corrections locales.
+// Original : recherche dans les fiches (data/index.json), visionneuse, corrections locales.
 
 const PAGE = 50;
 const CHAMPS = [
@@ -59,6 +59,8 @@ function chercher() {
   const de = parseInt(p.get("de"), 10), a = parseInt(p.get("a"), 10), statut = p.get("statut") || "";
   $("#q").value = p.get("q") || ""; $("#de").value = p.get("de") || ""; $("#a").value = p.get("a") || ""; $("#statut").value = statut;
   vue = p.get("vue") === "registre" ? "registre" : "fiches";
+  // page publique : la vitrine tant qu'on ne cherche rien, les résultats dès qu'on cherche
+  document.body.classList.toggle("a-requete", !!(q.length || de || a || statut));
   document.querySelectorAll(".onglet").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.vue === vue)));
 
   resultats = fiches.map(appliquer).filter((f) => {
@@ -293,9 +295,78 @@ function telecharger(blob, nom) {
   .then((data) => {
     fiches = data.map((f, i) => ({ ...f, _i: i, _mots: norm([f.nom, f.prenoms, f.domicile].join(" ")).split(" ").filter(Boolean) }));
     brancher();
+    if (!ADMIN) vitrine();
     chercher();
   })
   .catch(() => {
     $("#compte").textContent = "";
     $("#liste").innerHTML = `<div class="etat"><p><strong>Les fiches n'ont pas pu être chargées.</strong></p><p>Vérifiez que le dossier data est bien à côté de index.html, puis rechargez la page.</p></div>`;
   });
+
+// --- vitrine de la page publique (chiffres tirés des fiches, rien d'inventé) ---
+const reduit = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function aller(params) {
+  history.pushState(null, "", "?" + new URLSearchParams(params));
+  chercher();
+  $("#resultats").focus();
+  $("#resultats").scrollIntoView({ behavior: reduit ? "auto" : "smooth" });
+}
+
+function vitrine() {
+  const nb = fiches.length.toLocaleString("fr-FR");
+  $("#total-vies").textContent = nb;
+
+  // frise : un mois par barre, de la première à la dernière année bien couverte
+  const parMois = {};
+  fiches.forEach((f) => { const m = (f.date_deces || "").slice(0, 7); if (/^\d{4}-\d{2}$/.test(m)) parMois[m] = (parMois[m] || 0) + 1; });
+  const annees = [1855, 1856, 1857, 1858, 1859, 1860];
+  const mois = annees.flatMap((y) => Array.from({ length: 12 }, (_, i) => `${y}-${String(i + 1).padStart(2, "0")}`));
+  const max = Math.max(...mois.map((m) => parMois[m] || 0));
+  const total = mois.reduce((t, m) => t + (parMois[m] || 0), 0);
+  $("#frise-resume").textContent = `${total.toLocaleString("fr-FR")} décès datés entre 1855 et 1860. Chaque barre est un mois ; choisissez une année pour voir ses fiches.`;
+  $("#frise-graphe").innerHTML = `<div class="barres" aria-hidden="true">${mois.map((m) => {
+    const n = parMois[m] || 0;
+    return `<span class="barre-mois" style="--h:${(n / max).toFixed(3)}" title="${MOIS[+m.slice(5) - 1]} ${m.slice(0, 4)} : ${n} décès"></span>`;
+  }).join("")}</div><div class="annees">${annees.map((y) => {
+    const n = mois.filter((m) => m.startsWith(y)).reduce((t, m) => t + (parMois[m] || 0), 0);
+    return `<button type="button" class="annee" data-annee="${y}">${y}<span class="annee-n">${n} décès</span></button>`;
+  }).join("")}</div>`;
+  $("#frise-graphe").addEventListener("click", (e) => { const b = e.target.closest("[data-annee]"); if (b) aller({ de: b.dataset.annee, a: b.dataset.annee }); });
+
+  // communes : premier lieu du domicile (« Seloncourt né à … » -> Seloncourt)
+  const parCommune = {};
+  fiches.forEach((f) => {
+    const c = (f.domicile || "").split(/,| n[ée]e? | \+ /)[0].replace(/^\+\s*/, "").trim();
+    if (c && c.length > 2 && !/^(id|idem|\?)$/i.test(c)) parCommune[c] = (parCommune[c] || 0) + 1;
+  });
+  const top = Object.entries(parCommune).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  $("#communes-liste").innerHTML = top.map(([c, n]) => `<li><button type="button" class="commune" data-commune="${esc(c)}" style="--w:${(n / top[0][1]).toFixed(3)}">
+    <span class="commune-nom">${esc(c)}</span><span class="commune-n">${n} fiches</span><span class="commune-barre" aria-hidden="true"></span></button></li>`).join("");
+  $("#communes-liste").addEventListener("click", (e) => { const b = e.target.closest("[data-commune]"); if (b) aller({ q: b.dataset.commune }); });
+
+  // les barres poussent quand elles entrent à l'écran
+  const io = new IntersectionObserver((es) => es.forEach((x) => { if (x.isIntersecting) { x.target.classList.add("vu"); io.unobserve(x.target); } }), { threshold: 0.25 });
+  document.querySelectorAll(".frise-graphe, .communes-liste, .etapes").forEach((el) => io.observe(el));
+
+  // loupe du héros : les noms lus sur la vue 2 défilent au rythme de la bande de lecture
+  const noms = fiches.filter((f) => f.source.vue === 2 && f.nom).map((f) => [f.prenoms, f.nom].filter(Boolean).join(" "));
+  const ol = $("#loupe-noms");
+  if (!noms.length) return;
+  let i = 0;
+  const montrer = () => {
+    ol.innerHTML = noms.slice(i, i + 4).concat(noms.slice(0, Math.max(0, i + 4 - noms.length))).map((n, k) => `<li style="--k:${k}">${esc(n)}</li>`).join("");
+    i = (i + 1) % noms.length;
+  };
+  montrer();
+  let minuteur = reduit ? null : setInterval(montrer, 2400);
+  const pause = $("#loupe-pause");
+  const figer = (oui) => {
+    clearInterval(minuteur); minuteur = oui ? null : setInterval(montrer, 2400);
+    document.body.classList.toggle("loupe-figee", oui);
+    pause.setAttribute("aria-pressed", String(oui));
+    pause.textContent = oui ? "Reprendre" : "Mettre en pause";
+  };
+  if (reduit) figer(true);
+  pause.addEventListener("click", () => figer(pause.getAttribute("aria-pressed") !== "true"));
+}
