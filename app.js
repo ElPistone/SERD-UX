@@ -74,11 +74,24 @@ function levenshtein(a, b, max) {
   return prev[b.length];
 }
 
-// un mot de la requête trouve un mot de la fiche : début identique, ou graphie proche (1 faute dès 4 lettres, 2 dès 7)
-function motTrouve(q, mots) {
+// rang d'un mot de la requête dans une fiche, pour trier par pertinence :
+// 0 nom identique, 1 autre mot identique, 2 début de mot, 3 et plus graphie proche (1 faute dès 4 lettres, 2 dès 7) ; null si absent
+function rangMot(q, f) {
+  if (f._nom.includes(q)) return 0;
+  if (f._mots.includes(q)) return 1;
+  if (f._mots.some((m) => m.startsWith(q))) return 2;
   const tol = q.length >= 7 ? 2 : q.length >= 4 ? 1 : 0;
-  return mots.some((m) => m.startsWith(q) || (tol && levenshtein(q, m, tol) <= tol));
+  let d = tol + 1;
+  for (const m of f._mots) d = Math.min(d, levenshtein(q, m, tol));
+  return tol && d <= tol ? 2 + d : null;
 }
+
+// commune d'une fiche : le premier lieu du domicile (« Seloncourt né à … » -> Seloncourt). Même règle pour compter et pour filtrer.
+function communeDe(f) {
+  const c = (f.domicile || "").split(/,| n[ée]e? | \+ /)[0].replace(/^\+\s*/, "").trim();
+  return c.length > 2 && !/^(id|idem|\?)$/i.test(c) ? c : "";
+}
+const pluriel = (n, mot) => `${n.toLocaleString("fr-FR")} ${mot}${n > 1 ? "s" : ""}`;
 
 function appliquer(f) {
   const c = corrections[cle(f)];
@@ -88,28 +101,38 @@ function appliquer(f) {
 function chercher() {
   const p = new URLSearchParams(location.search);
   const q = norm(p.get("q")).split(" ").filter(Boolean);
-  const de = parseInt(p.get("de"), 10), a = parseInt(p.get("a"), 10), statut = p.get("statut") || "";
+  const de = parseInt(p.get("de"), 10), a = parseInt(p.get("a"), 10), statut = p.get("statut") || "", commune = p.get("commune") || "";
   $("#q").value = p.get("q") || ""; $("#de").value = p.get("de") || ""; $("#a").value = p.get("a") || ""; $("#statut").value = statut;
   vue = p.get("vue") === "registre" ? "registre" : "fiches";
   // page publique : la vitrine tant qu'on ne cherche rien, les résultats dès qu'on cherche
-  document.body.classList.toggle("a-requete", !!(q.length || de || a || statut));
+  const requete = !!(q.length || de || a || statut || commune);
+  document.body.classList.toggle("a-requete", requete);
   document.querySelectorAll(".onglet").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.vue === vue)));
 
-  resultats = fiches.map(appliquer).filter((f) => {
-    if (statut && f.validation.statut !== statut) return false;
+  const nc = norm(commune);
+  let proches = 0;
+  resultats = [];
+  for (const base of fiches) {
+    const f = appliquer(base);
+    if (statut && f.validation.statut !== statut) continue;
+    if (nc && norm(communeDe(f)) !== nc) continue;
     const y = annee(f);
-    if ((de || a) && !y) return false;
-    if (de && y < de) return false;
-    if (a && y > a) return false;
-    return q.every((m) => motTrouve(m, f._mots));
-  });
+    if ((de || a) && !y) continue;
+    if ((de && y < de) || (a && y > a)) continue;
+    const rangs = q.map((m) => rangMot(m, base));
+    if (rangs.includes(null)) continue;
+    f._score = rangs.reduce((t, r) => t + r, 0);
+    f._proche = rangs.some((r) => r >= 3);
+    if (f._proche) proches++;
+    resultats.push(f);
+  }
+  if (q.length) resultats.sort((x, y) => x._score - y._score || x._i - y._i);
   affiches = 0;
   $("#liste").innerHTML = "";
-  if (!q.length && !de && !a && !statut) {
-    $("#compte").textContent = `${fiches.length} fiches dans le registre. Tapez un nom pour commencer, ou parcourez-les ci-dessous.`;
-  } else {
-    $("#compte").textContent = resultats.length ? `${resultats.length} fiche${resultats.length > 1 ? "s" : ""} trouvée${resultats.length > 1 ? "s" : ""}.` : "";
-  }
+  const n = resultats.length;
+  if (!requete) $("#compte").textContent = `${pluriel(fiches.length, "fiche")} dans le registre. Tapez un nom pour commencer, ou parcourez-les ci-dessous.`;
+  else if (q.length && proches) $("#compte").textContent = `${pluriel(n, "fiche")} : ${pluriel(n - proches, "exacte")}, ${proches} graphie${proches > 1 ? "s" : ""} proche${proches > 1 ? "s" : ""}.`;
+  else $("#compte").textContent = `${pluriel(n, "fiche")}${commune ? ` à ${commune}` : ""}.`;
   if (!resultats.length) {
     $("#liste").innerHTML = `<div class="etat"><p><strong>Aucune fiche ne correspond.</strong></p><p>Essayez un nom plus court (les premières lettres suffisent), retirez les années ou le statut.</p></div>`;
     $("#plus-zone").hidden = true;
@@ -145,8 +168,11 @@ function dateLisible(d) {
   return [j && String(+j), m && MOIS[+m - 1], y].filter(Boolean).join(" ");
 }
 
+const ICONE_DOUTE = `<svg class="doute-icone" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="7"/><path d="M6.1 6.2a1.9 1.9 0 1 1 2.7 1.7c-.5.3-.8.6-.8 1.2v.5M8 11.4v.2"/></svg>`;
+const DOUTE = `<span class="doute">${ICONE_DOUTE}incertain</span>`;
+const DOUTE_COURT = `<span class="doute">${ICONE_DOUTE}<span class="sr">lecture incertaine</span></span>`;
 function marque(f, k) {
-  return f.incertain.includes(k) ? ` <span class="incertain">lecture incertaine</span>` : "";
+  return f.incertain.includes(k) ? ` ${DOUTE}` : "";
 }
 
 function badge(f) {
@@ -159,14 +185,12 @@ function carte(f) {
   const nom = [f.prenoms, f.nom].filter(Boolean).join(" ") || "Nom illisible";
   const lignes = CHAMPS.filter(([k]) => !["nom", "prenoms"].includes(k))
     .map(([k, l]) => `<div class="ligne-fiche${f.incertain.includes(k) ? " est-incertain" : ""}"><dt>${l}</dt><dd>${valeur(f, k)}${marque(f, k)}</dd></div>`).join("");
-  const auto = f.validation.statut === "a_verifier" ? `<p class="avertissement">Transcription automatique, à vérifier sur le registre.</p>` : "";
   return `<article class="fiche" aria-labelledby="t-${id}">
     <div class="fiche-tete">
-      <h3 id="t-${id}">${esc(nom)}${f.incertain.some((k) => k === "nom" || k === "prenoms") ? ` <span class="incertain">lecture incertaine</span>` : ""}</h3>
+      <h3 id="t-${id}">${esc(nom)}${f.incertain.some((k) => k === "nom" || k === "prenoms") ? ` ${DOUTE}` : ""}</h3>
       ${badge(f)}
     </div>
     <p class="source">Vue ${vueTxt(f.source.vue)}, ligne ${f.source.ligne ?? "sans numéro"}</p>
-    ${auto}
     <dl>${lignes}</dl>
     <details class="brut"><summary>Transcription complète de la ligne</summary><p>${abreger(f.transcription_brute)}</p></details>
     <div class="actions">
@@ -180,13 +204,13 @@ function carte(f) {
 function tableau(lot, entete) {
   const lignes = lot.map((f) => `<tr>
       <td class="num">${vueTxt(f.source.vue)}</td><td class="num">${f.source.ligne ?? ""}</td>
-      ${CHAMPS.map(([k]) => `<td${f.incertain.includes(k) ? ' class="est-incertain"' : ""}>${k === "date_deces" ? esc(f.date_deces_texte || "") : f[k] == null ? "" : k === "etat_civil" ? ETAT_CIVIL[f[k]] || esc(f[k]) : abreger(f[k])}${f.incertain.includes(k) ? '<span class="incertain-court" title="lecture incertaine">?</span><span class="sr">, lecture incertaine</span>' : ""}</td>`).join("")}
+      ${CHAMPS.map(([k]) => `<td${f.incertain.includes(k) ? ' class="est-incertain"' : ""}>${k === "date_deces" ? esc(f.date_deces_texte || "") : f[k] == null ? "" : k === "etat_civil" ? ETAT_CIVIL[f[k]] || esc(f[k]) : abreger(f[k])}${f.incertain.includes(k) ? DOUTE_COURT : ""}</td>`).join("")}
       <td>${badge(f)}</td>
       <td><button type="button" class="lien-bouton" data-voir="${cle(f)}">Image<span class="sr"> de la vue ${f.source.vue}</span></button>${ADMIN ? `<button type="button" class="lien-bouton" data-corriger="${cle(f)}">Corriger<span class="sr"> la ligne ${f.source.ligne ?? ""} de la vue ${f.source.vue}</span></button>` : ""}</td>
     </tr>`).join("");
   if (!entete) return lignes;
   return `<div class="tableau-defile" tabindex="0" role="region" aria-label="Fiches en tableau, défilement horizontal">
-    <table><caption class="sr">Fiches du registre ; un point d'interrogation signale une lecture incertaine</caption>
+    <table><caption class="sr">Fiches du registre ; une icône signale une lecture incertaine</caption>
     <thead><tr><th scope="col">Vue</th><th scope="col">Ligne</th>${CHAMPS.map(([, l]) => `<th scope="col">${l}</th>`).join("")}<th scope="col">Statut</th><th scope="col">Registre</th></tr></thead>
     <tbody>${lignes}</tbody></table></div>`;
 }
@@ -255,6 +279,8 @@ function brancher() {
     const p = new URLSearchParams(new FormData(form));
     [...p.keys()].forEach((k) => !p.get(k) && p.delete(k));
     if (vue === "registre") p.set("vue", "registre");
+    const commune = new URLSearchParams(location.search).get("commune");
+    if (commune) p.set("commune", commune);
     history.pushState(null, "", "?" + p);
     chercher();
     $("#resultats").focus();
@@ -459,10 +485,11 @@ function telecharger(blob, nom) {
 (window.FICHES ? Promise.resolve(window.FICHES) : fetch("data/index.json").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }))
   .then(async (data) => {
     if (ADMIN) Object.assign(corrections, await STOCKAGE.charger().catch(() => ({})));
-    fiches = data.map((f, i) => ({ ...f, _i: i, _mots: norm([f.nom, f.prenoms, f.domicile].join(" ")).split(" ").filter(Boolean) }));
+    fiches = data.map((f, i) => ({ ...f, _i: i, _nom: norm(f.nom).split(" "), _mots: norm([f.nom, f.prenoms, f.domicile].join(" ")).split(" ").filter(Boolean) }));
     brancher();
     if (!ADMIN) vitrine();
     chercher();
+    if (location.search && !ADMIN) $("#resultats").scrollIntoView();
   })
   .catch(() => {
     $("#compte").textContent = "";
@@ -500,15 +527,19 @@ function vitrine() {
   $("#frise-graphe").addEventListener("click", (e) => { const b = e.target.closest("[data-annee]"); if (b) aller({ de: b.dataset.annee, a: b.dataset.annee }); });
 
   // communes : premier lieu du domicile (« Seloncourt né à … » -> Seloncourt)
+  // regroupées comme le filtre (accents et casse ignorés), affichées sous leur graphie la plus fréquente
   const parCommune = {};
   fiches.forEach((f) => {
-    const c = (f.domicile || "").split(/,| n[ée]e? | \+ /)[0].replace(/^\+\s*/, "").trim();
-    if (c && c.length > 2 && !/^(id|idem|\?)$/i.test(c)) parCommune[c] = (parCommune[c] || 0) + 1;
+    const c = communeDe(f), k = norm(c);
+    if (!k) return;
+    const e = (parCommune[k] ??= { n: 0, graphies: {} });
+    e.n++; e.graphies[c] = (e.graphies[c] || 0) + 1;
   });
-  const top = Object.entries(parCommune).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  const top = Object.values(parCommune).sort((a, b) => b.n - a.n).slice(0, 10)
+    .map((e) => [Object.entries(e.graphies).sort((a, b) => b[1] - a[1])[0][0], e.n]);
   $("#communes-liste").innerHTML = top.map(([c, n]) => `<li><button type="button" class="commune" data-commune="${esc(c)}" style="--w:${(n / top[0][1]).toFixed(3)}">
     <span class="commune-nom">${esc(c)}</span><span class="commune-n">${n} fiches</span><span class="commune-barre" aria-hidden="true"></span></button></li>`).join("");
-  $("#communes-liste").addEventListener("click", (e) => { const b = e.target.closest("[data-commune]"); if (b) aller({ q: b.dataset.commune }); });
+  $("#communes-liste").addEventListener("click", (e) => { const b = e.target.closest("[data-commune]"); if (b) aller({ commune: b.dataset.commune }); });
 
   // les barres poussent quand elles entrent à l'écran
   const io = new IntersectionObserver((es) => es.forEach((x) => { if (x.isIntersecting) { x.target.classList.add("vu"); io.unobserve(x.target); } }), { threshold: 0.25 });
