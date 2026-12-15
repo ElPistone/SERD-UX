@@ -16,8 +16,42 @@ const CLE_CORR = "serdux-corrections";
 
 const $ = (s) => document.querySelector(s);
 const ADMIN = document.body.dataset.mode === "admin"; // la page publique ne montre ni correction ni brouillon local
-let fiches = [], resultats = [], affiches = 0, vue = "fiches";
-const corrections = ADMIN ? JSON.parse(localStorage.getItem(CLE_CORR) || "{}") : {};
+let fiches = [], resultats = [], affiches = 0, vue = "fiches", tri = { col: null, sens: 1 };
+const dire = (t) => { $("#message").textContent = t; };
+const ICONE_CROIX = `<svg viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M1 1l8 8M9 1l-8 8"/></svg>`;
+const corrections = {};
+const reduit = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const tactile = matchMedia("(pointer: coarse)").matches;
+
+// Stockage des corrections, interchangeable : localStorage aujourd'hui, Supabase plus tard.
+// Pour passer à Supabase : créer la table corrections(id text primary key, contenu jsonb),
+// remplir url et cle (clé publique « anon »), protéger l'écriture par une règle RLS, puis STOCKAGE = STOCKAGES.supabase.
+const STOCKAGES = {
+  local: {
+    async charger() { return JSON.parse(localStorage.getItem(CLE_CORR) || "{}"); },
+    async enregistrer(id, c) {
+      const tout = JSON.parse(localStorage.getItem(CLE_CORR) || "{}");
+      if (c) tout[id] = c; else delete tout[id];
+      localStorage.setItem(CLE_CORR, JSON.stringify(tout));
+    },
+  },
+  supabase: {
+    url: "", cle: "",
+    entetes() { return { apikey: this.cle, Authorization: `Bearer ${this.cle}`, "Content-Type": "application/json" }; },
+    async charger() {
+      const r = await fetch(`${this.url}/rest/v1/corrections?select=id,contenu`, { headers: this.entetes() });
+      if (!r.ok) throw new Error(r.status);
+      return Object.fromEntries((await r.json()).map((x) => [x.id, x.contenu]));
+    },
+    async enregistrer(id, c) {
+      const r = c
+        ? await fetch(`${this.url}/rest/v1/corrections`, { method: "POST", headers: { ...this.entetes(), Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ id, contenu: c }) })
+        : await fetch(`${this.url}/rest/v1/corrections?id=eq.${encodeURIComponent(id)}`, { method: "DELETE", headers: this.entetes() });
+      if (!r.ok) throw new Error(r.status);
+    },
+  },
+};
+const STOCKAGE = STOCKAGES.local;
 
 const cle = (f) => `${f.source.vue}-${f.source.ligne ?? "x" + f._i}`;
 const norm = (s) => (s ?? "").toString().normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
@@ -42,48 +76,129 @@ function levenshtein(a, b, max) {
   return prev[b.length];
 }
 
-// un mot de la requête trouve un mot de la fiche : début identique, ou graphie proche (1 faute dès 4 lettres, 2 dès 7)
-function motTrouve(q, mots) {
+// rang d'un mot de la requête dans une fiche, pour trier par pertinence :
+// 0 nom identique, 1 autre mot identique, 2 début de mot, 3 et plus graphie proche (1 faute dès 4 lettres, 2 dès 7) ; null si absent
+function rangMot(q, f) {
+  if (f._nom.includes(q)) return 0;
+  if (f._mots.includes(q)) return 1;
+  if (f._mots.some((m) => m.startsWith(q))) return 2;
   const tol = q.length >= 7 ? 2 : q.length >= 4 ? 1 : 0;
-  return mots.some((m) => m.startsWith(q) || (tol && levenshtein(q, m, tol) <= tol));
+  let d = tol + 1;
+  for (const m of f._mots) d = Math.min(d, levenshtein(q, m, tol));
+  return tol && d <= tol ? 2 + d : null;
 }
+
+// commune d'une fiche : le premier lieu du domicile (« Seloncourt né à … » -> Seloncourt). Même règle pour compter et pour filtrer.
+function communeDe(f) {
+  const c = (f.domicile || "").split(/,| n[ée]e? | \+ /)[0].replace(/^\+\s*/, "").trim();
+  return c.length > 2 && !/^(id|idem|\?)$/i.test(c) ? c : "";
+}
+const pluriel = (n, mot) => `${n.toLocaleString("fr-FR")} ${mot}${n > 1 ? "s" : ""}`;
 
 function appliquer(f) {
   const c = corrections[cle(f)];
-  return c ? { ...f, ...c.valeurs, validation: c.validation } : f;
+  return c ? { ...f, ...c.valeurs, incertain: c.incertain ?? f.incertain, validation: c.validation } : f;
 }
 
 function chercher() {
   const p = new URLSearchParams(location.search);
   const q = norm(p.get("q")).split(" ").filter(Boolean);
-  const de = parseInt(p.get("de"), 10), a = parseInt(p.get("a"), 10), statut = p.get("statut") || "";
+  const de = parseInt(p.get("de"), 10), a = parseInt(p.get("a"), 10), statut = p.get("statut") || "", commune = p.get("commune") || "";
   $("#q").value = p.get("q") || ""; $("#de").value = p.get("de") || ""; $("#a").value = p.get("a") || ""; $("#statut").value = statut;
   vue = p.get("vue") === "registre" ? "registre" : "fiches";
   // page publique : la vitrine tant qu'on ne cherche rien, les résultats dès qu'on cherche
-  document.body.classList.toggle("a-requete", !!(q.length || de || a || statut));
+  const requete = !!(q.length || de || a || statut || commune);
+  document.body.classList.toggle("a-requete", requete);
   document.querySelectorAll(".onglet").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.vue === vue)));
 
-  resultats = fiches.map(appliquer).filter((f) => {
-    if (statut && f.validation.statut !== statut) return false;
-    const y = annee(f);
-    if ((de || a) && !y) return false;
-    if (de && y < de) return false;
-    if (a && y > a) return false;
-    return q.every((m) => motTrouve(m, f._mots));
+  // nombre de fiches par statut dans le filtre ; un statut vide est désactivé
+  const parStatut = { a_verifier: 0, valide: 0, corrige: 0 };
+  fiches.forEach((f) => parStatut[appliquer(f).validation.statut]++);
+  [...$("#statut").options].forEach((o) => {
+    const nb = o.value ? parStatut[o.value] : fiches.length;
+    o.textContent = `${o.value ? STATUTS[o.value] : "Tous"} (${nb.toLocaleString("fr-FR")})`;
+    o.disabled = o.value !== "" && nb === 0 && o.value !== statut;
   });
+  pastilles(p);
+  dire("");
+
+  const nc = norm(commune);
+  let proches = 0;
+  resultats = [];
+  for (const base of fiches) {
+    const f = appliquer(base);
+    if (statut && f.validation.statut !== statut) continue;
+    if (nc && norm(communeDe(f)) !== nc) continue;
+    const y = annee(f);
+    if ((de || a) && !y) continue;
+    if ((de && y < de) || (a && y > a)) continue;
+    const rangs = q.map((m) => rangMot(m, base));
+    if (rangs.includes(null)) continue;
+    f._score = rangs.reduce((t, r) => t + r, 0);
+    f._proche = rangs.some((r) => r >= 3);
+    if (f._proche) proches++;
+    resultats.push(f);
+  }
+  if (q.length) resultats.sort((x, y) => x._score - y._score || x._i - y._i);
+  if (tri.col) resultats.sort((x, y) => comparer(valeurTri(x, tri.col), valeurTri(y, tri.col)) * tri.sens);
   affiches = 0;
   $("#liste").innerHTML = "";
-  if (!q.length && !de && !a && !statut) {
-    $("#compte").textContent = `${fiches.length} fiches dans le registre. Tapez un nom pour commencer, ou parcourez-les ci-dessous.`;
-  } else {
-    $("#compte").textContent = resultats.length ? `${resultats.length} fiche${resultats.length > 1 ? "s" : ""} trouvée${resultats.length > 1 ? "s" : ""}.` : "";
-  }
+  const n = resultats.length;
+  if (!requete) $("#compte").textContent = `${pluriel(fiches.length, "fiche")} dans le registre. Tapez un nom pour commencer, ou parcourez-les ci-dessous.`;
+  else if (q.length && proches) $("#compte").textContent = `${pluriel(n, "fiche")} : ${pluriel(n - proches, "exacte")}, ${proches} graphie${proches > 1 ? "s" : ""} proche${proches > 1 ? "s" : ""}.`;
+  else $("#compte").textContent = `${pluriel(n, "fiche")}${commune ? ` à ${commune}` : ""}.`;
   if (!resultats.length) {
-    $("#liste").innerHTML = `<div class="etat"><p><strong>Aucune fiche ne correspond.</strong></p><p>Essayez un nom plus court (les premières lettres suffisent), retirez les années ou le statut.</p></div>`;
+    $("#liste").innerHTML = aucunResultat({ q, de, a, statut, commune, parStatut });
     $("#plus-zone").hidden = true;
     return;
   }
   afficherSuite();
+}
+
+// pourquoi rien ne correspond, et quoi faire
+function aucunResultat({ q, de, a, statut, commune, parStatut }) {
+  let titre = "Aucune fiche ne correspond.", texte = "Retirez un filtre ci-dessus, ou essayez un nom plus court : les premières lettres suffisent.", actions = "";
+  if (de && a && de > a) {
+    titre = `La période est inversée : ${de} vient après ${a}.`;
+    texte = "Les décès vont de la première année à la seconde.";
+    actions = `<button type="button" class="bouton" data-inverser>Chercher de ${a} à ${de}</button>`;
+  } else if (statut && !parStatut[statut]) {
+    titre = `Aucune fiche n’a encore le statut « ${STATUTS[statut]} ».`;
+    texte = "Les relecteurs n’ont pas encore validé ou corrigé de fiche. Retirez ce filtre pour voir les autres.";
+  } else if (q.length) {
+    const cherche = q.join(" ");
+    const noms = [...new Set(fiches.map((f) => f.nom).filter(Boolean))]
+      .map((nom) => [nom, levenshtein(cherche, norm(nom), 99)]).sort((x, y) => x[1] - y[1]).slice(0, 3).map(([nom]) => nom);
+    titre = `Aucun nom ne ressemble assez à « ${esc(cherche)} »${commune || de || a || statut ? " avec ces filtres" : ""}.`;
+    texte = "Les noms les plus proches dans le registre :";
+    actions = noms.map((nom) => `<button type="button" class="pastille" data-proposer="${esc(nom)}">${esc(nom)}</button>`).join("");
+  }
+  return `<div class="etat"><p><strong>${titre}</strong></p><p>${texte}</p>${actions ? `<div class="propositions">${actions}</div>` : ""}</div>`;
+}
+
+// filtres actifs, chacun retirable, et « Effacer la recherche »
+const LIBELLES = { q: "Nom", de: "À partir de", a: "Jusqu’à", statut: "Statut", commune: "Commune" };
+function pastilles(p) {
+  const actifs = Object.keys(LIBELLES).filter((k) => p.get(k));
+  const zone = $("#filtres");
+  zone.hidden = !actifs.length;
+  zone.innerHTML = actifs.map((k) => {
+    const v = k === "statut" ? STATUTS[p.get(k)] || p.get(k) : p.get(k);
+    return `<button type="button" class="pastille" data-retirer="${k}" aria-label="Retirer le filtre ${LIBELLES[k]} : ${esc(v)}">${LIBELLES[k]} : ${esc(v)} ${ICONE_CROIX}</button>`;
+  }).join("") + (actifs.length ? `<button type="button" class="lien-bouton" data-retirer="tout">Effacer la recherche</button>` : "");
+}
+
+// tri des colonnes du registre
+function valeurTri(f, col) {
+  if (col === "vue") return f.source.vue * 10000 + (f.source.ligne ?? 0);
+  if (col === "ligne") return f.source.ligne;
+  if (col === "statut") return STATUTS[f.validation.statut];
+  return col === "age" ? f.age : f[col] == null ? null : norm(f[col]);
+}
+function comparer(x, y) {
+  if (x == null || x === "") return y == null || y === "" ? 0 : 1;
+  if (y == null || y === "") return -1;
+  return typeof x === "number" ? x - y : x.localeCompare(y, "fr");
 }
 
 function afficherSuite() {
@@ -96,16 +211,22 @@ function afficherSuite() {
 }
 
 function abreger(t) {
-  return esc(t).replace(/\b(7bre|8bre|9bre|xbre|vve|id|cultr?)\b/gi, (m) => `<abbr title="${ABREV[m.toLowerCase()]}">${m}</abbr>`);
+  return esc(t).replace(/\b(7bre|8bre|9bre|xbre|vve|id|cultr?)\b/gi, (m) => `<button type="button" class="abrev" data-sens="${ABREV[m.toLowerCase()]}">${m}<span class="sr"> (${ABREV[m.toLowerCase()]})</span></button>`);
 }
 
 function valeur(f, k) {
   const v = f[k];
+  if (k === "date_deces" && !v && f.date_deces_texte) return dateCellule(f);
   if (v === null || v === undefined || v === "") return `<span class="vide">non renseigné</span>`;
   if (k === "etat_civil") return ETAT_CIVIL[v] || esc(v);
   if (k === "age") return v === 0 ? "moins d'un an" : `${v} ans`;
-  if (k === "date_deces") return `${dateLisible(v)} <span class="original">(écrit « ${abreger(f.date_deces_texte || "")} »)</span>`;
+  if (k === "date_deces") return dateCellule(f);
   return abreger(v);
+}
+
+function dateCellule(f) {
+  const ecrit = f.date_deces_texte ? `<span class="original">écrit « ${abreger(f.date_deces_texte)} »</span>` : "";
+  return `${f.date_deces ? dateLisible(f.date_deces) : `<span class="vide">date non lue</span>`}${ecrit}`;
 }
 
 function dateLisible(d) {
@@ -113,8 +234,11 @@ function dateLisible(d) {
   return [j && String(+j), m && MOIS[+m - 1], y].filter(Boolean).join(" ");
 }
 
+const ICONE_DOUTE = `<svg class="doute-icone" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="7"/><path d="M6.1 6.2a1.9 1.9 0 1 1 2.7 1.7c-.5.3-.8.6-.8 1.2v.5M8 11.4v.2"/></svg>`;
+const DOUTE = `<span class="doute">${ICONE_DOUTE}incertain</span>`;
+const DOUTE_COURT = `<span class="doute">${ICONE_DOUTE}<span class="sr">lecture incertaine</span></span>`;
 function marque(f, k) {
-  return f.incertain.includes(k) ? ` <span class="incertain">lecture incertaine</span>` : "";
+  return f.incertain.includes(k) ? ` ${DOUTE}` : "";
 }
 
 function badge(f) {
@@ -127,61 +251,94 @@ function carte(f) {
   const nom = [f.prenoms, f.nom].filter(Boolean).join(" ") || "Nom illisible";
   const lignes = CHAMPS.filter(([k]) => !["nom", "prenoms"].includes(k))
     .map(([k, l]) => `<div class="ligne-fiche${f.incertain.includes(k) ? " est-incertain" : ""}"><dt>${l}</dt><dd>${valeur(f, k)}${marque(f, k)}</dd></div>`).join("");
-  const auto = f.validation.statut === "a_verifier" ? `<p class="avertissement">Transcription automatique, à vérifier sur le registre.</p>` : "";
   return `<article class="fiche" aria-labelledby="t-${id}">
     <div class="fiche-tete">
-      <h3 id="t-${id}">${esc(nom)}${f.incertain.some((k) => k === "nom" || k === "prenoms") ? ` <span class="incertain">lecture incertaine</span>` : ""}</h3>
+      <h3 id="t-${id}">${esc(nom)}${f.incertain.some((k) => k === "nom" || k === "prenoms") ? ` ${DOUTE}` : ""}</h3>
       ${badge(f)}
     </div>
-    <p class="source">Vue ${vueTxt(f.source.vue)}, ligne ${f.source.ligne ?? "sans numéro"}</p>
-    ${auto}
+    <p class="source">Page ${f.source.vue} du registre (vue ${vueTxt(f.source.vue)}), ligne ${f.source.ligne ?? "sans numéro"}</p>
     <dl>${lignes}</dl>
     <details class="brut"><summary>Transcription complète de la ligne</summary><p>${abreger(f.transcription_brute)}</p></details>
     <div class="actions">
-      <button type="button" class="bouton" data-voir="${f.source.vue}" data-ligne="${f.source.ligne ?? ""}">Voir sur le registre</button>
+      <button type="button" class="bouton" data-voir="${id}">Voir sur le registre</button>
       ${ADMIN ? `<button type="button" class="lien-bouton" data-corriger="${id}">Corriger ou valider</button>` : ""}
+      ${ADMIN && corrections[id] ? `<button type="button" class="lien-bouton" data-annuler="${id}">Annuler ma correction</button>` : ""}
     </div>
   </article>`;
 }
 
 function tableau(lot, entete) {
   const lignes = lot.map((f) => `<tr>
-      <td class="num">${vueTxt(f.source.vue)}</td><td class="num">${f.source.ligne ?? ""}</td>
-      ${CHAMPS.map(([k]) => `<td${f.incertain.includes(k) ? ' class="est-incertain"' : ""}>${k === "date_deces" ? esc(f.date_deces_texte || "") : f[k] == null ? "" : k === "etat_civil" ? ETAT_CIVIL[f[k]] || esc(f[k]) : abreger(f[k])}${f.incertain.includes(k) ? '<span class="incertain-court" title="lecture incertaine">?</span><span class="sr">, lecture incertaine</span>' : ""}</td>`).join("")}
+      <td class="num">${f.source.vue}</td><td class="num">${f.source.ligne ?? ""}</td>
+      ${CHAMPS.map(([k]) => `<td${f.incertain.includes(k) ? ' class="est-incertain"' : ""}>${k === "date_deces" ? dateCellule(f) : f[k] == null ? "" : k === "etat_civil" ? ETAT_CIVIL[f[k]] || esc(f[k]) : abreger(f[k])}${f.incertain.includes(k) ? DOUTE_COURT : ""}</td>`).join("")}
       <td>${badge(f)}</td>
-      <td><button type="button" class="lien-bouton" data-voir="${f.source.vue}" data-ligne="${f.source.ligne ?? ""}">Image<span class="sr"> de la vue ${f.source.vue}</span></button>${ADMIN ? `<button type="button" class="lien-bouton" data-corriger="${cle(f)}">Corriger<span class="sr"> la ligne ${f.source.ligne ?? ""} de la vue ${f.source.vue}</span></button>` : ""}</td>
+      <td><button type="button" class="lien-bouton" data-voir="${cle(f)}">Image<span class="sr"> de la vue ${f.source.vue}</span></button>${ADMIN ? `<button type="button" class="lien-bouton" data-corriger="${cle(f)}">Corriger<span class="sr"> la ligne ${f.source.ligne ?? ""} de la vue ${f.source.vue}</span></button>` : ""}</td>
     </tr>`).join("");
   if (!entete) return lignes;
   return `<div class="tableau-defile" tabindex="0" role="region" aria-label="Fiches en tableau, défilement horizontal">
-    <table><caption class="sr">Fiches du registre ; un point d'interrogation signale une lecture incertaine</caption>
-    <thead><tr><th scope="col">Vue</th><th scope="col">Ligne</th>${CHAMPS.map(([, l]) => `<th scope="col">${l}</th>`).join("")}<th scope="col">Statut</th><th scope="col">Registre</th></tr></thead>
+    <table><caption class="sr">Fiches du registre ; une icône signale une lecture incertaine ; les en-têtes trient les colonnes</caption>
+    <thead><tr>${[["vue", "Page"], ["ligne", "Ligne"], ...CHAMPS, ["statut", "Statut"]].map(([k, l]) => {
+      const s = tri.col === k ? ` aria-sort="${tri.sens > 0 ? "ascending" : "descending"}"` : "";
+      return `<th scope="col"${s}><button type="button" class="tri" data-tri="${k}">${l}<svg viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 4l3-3 3 3M5 1v8"/></svg><span class="sr">, trier</span></button></th>`;
+    }).join("")}<th scope="col">Registre</th></tr></thead>
     <tbody>${lignes}</tbody></table></div>`;
 }
 
-// --- visionneuse zoomable ---
-const vis = { echelle: 1, x: 0, y: 0, glisse: null, retour: null };
-function ouvrirVue(v, ligne, depuis) {
-  vis.retour = depuis;
-  $("#vis-titre").textContent = `Vue ${vueTxt(v)}${ligne ? `, ligne ${ligne}` : ""}`;
-  $("#vis-cadre").innerHTML = '<img id="vis-img">';
+// --- visionneuse zoomable : ouvre la vue, zoome sur la ligne et la surligne ---
+const vis = { e: 1, x: 0, y: 0, f: null, retour: null, ptrs: new Map(), pince: null, tap: null };
+function ouvrirVue(f, depuis) {
+  vis.retour = depuis; vis.f = f;
+  const v = vueTxt(f.source.vue), l = f.source.ligne, aLigne = f.y_haut != null;
+  $("#vis-titre").textContent = `Page ${f.source.vue} du registre (vue ${v})${l ? `, ligne ${l}` : ""}`;
+  $("#vis-aide").textContent = tactile
+    ? "Pincez avec deux doigts pour zoomer, touchez deux fois pour agrandir, glissez un doigt pour déplacer."
+    : "Faites glisser pour déplacer. Molette, double-clic ou boutons pour zoomer ; au clavier, flèches pour déplacer, + et − pour zoomer.";
+  $("#vis-cadre").innerHTML = `<div id="vis-scene" class="vis-scene"><img id="vis-img" alt="Double page ${v} du registre 15Q375"><span class="vis-bande" hidden></span></div>
+    <p id="vis-charge" class="vis-charge" role="status">Chargement de l’image…</p>`;
+  $("#vis-ligne").hidden = !aLigne;
+  $("#vis-annonce").textContent = "";
   const img = $("#vis-img");
-  img.alt = `Double page ${vueTxt(v)} du registre 15Q375`;
-  img.onload = () => ajuster();
-  img.src = `images/15Q375_${vueTxt(v)}.jpg`;
+  img.onload = () => {
+    $("#vis-charge").remove();
+    $("#vis-scene").style.width = img.naturalWidth + "px";
+    if (!aLigne) return ajuster();
+    const bande = $(".vis-bande");
+    bande.style.top = f.y_haut + "%"; bande.style.height = (f.y_bas - f.y_haut) + "%"; bande.hidden = false;
+    allerLigne();
+    $("#vis-annonce").textContent = `Ligne ${l ?? ""} surlignée sur l’image.`;
+  };
+  img.onerror = () => { $("#vis-charge").textContent = "L’image n’a pas pu être chargée."; };
+  img.src = `images/15Q375_${v}.jpg`;
   $("#visionneuse").showModal();
 }
-function poser() { $("#vis-img").style.transform = `translate(${vis.x}px, ${vis.y}px) scale(${vis.echelle})`; }
+function poser() { const s = $("#vis-scene"); if (s) s.style.transform = `translate(${vis.x}px, ${vis.y}px) scale(${vis.e})`; }
 function ajuster() {
   const c = $("#vis-cadre"), i = $("#vis-img");
-  vis.echelle = Math.min(c.clientWidth / i.naturalWidth, c.clientHeight / i.naturalHeight) || 1;
-  vis.x = (c.clientWidth - i.naturalWidth * vis.echelle) / 2; vis.y = 0; poser();
+  if (!i?.naturalWidth) return;
+  vis.e = Math.min(c.clientWidth / i.naturalWidth, c.clientHeight / i.naturalHeight);
+  vis.x = (c.clientWidth - i.naturalWidth * vis.e) / 2; vis.y = (c.clientHeight - i.naturalHeight * vis.e) / 2; poser();
 }
-function zoomer(f, cx, cy) {
+// la ligne assez grande pour être lue (bande d'au moins 56 px), le début de ligne (le nom) à gauche
+function allerLigne() {
+  const c = $("#vis-cadre"), i = $("#vis-img"), f = vis.f;
+  if (!i?.naturalWidth || f.y_haut == null) return;
+  const hBande = ((f.y_bas - f.y_haut) / 100) * i.naturalHeight;
+  vis.e = Math.min(4, Math.max(c.clientWidth / i.naturalWidth, 56 / hBande));
+  const larg = i.naturalWidth * vis.e;
+  vis.x = larg <= c.clientWidth ? (c.clientWidth - larg) / 2 : 0;
+  vis.y = c.clientHeight / 2 - ((f.y_haut + f.y_bas) / 200) * i.naturalHeight * vis.e;
+  poser();
+}
+function zoomer(k, cx, cy) {
   const c = $("#vis-cadre").getBoundingClientRect();
   cx = cx ?? c.width / 2; cy = cy ?? c.height / 2;
-  const e = Math.min(4, Math.max(0.05, vis.echelle * f));
-  vis.x = cx - (cx - vis.x) * (e / vis.echelle); vis.y = cy - (cy - vis.y) * (e / vis.echelle);
-  vis.echelle = e; poser();
+  const e = Math.min(4, Math.max(0.05, vis.e * k));
+  vis.x = cx - (cx - vis.x) * (e / vis.e); vis.y = cy - (cy - vis.y) * (e / vis.e);
+  vis.e = e; poser();
+}
+function pince() {
+  const [a, b] = [...vis.ptrs.values()];
+  return { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, cx: (a[0] + b[0]) / 2, cy: (a[1] + b[1]) / 2 };
 }
 
 function brancher() {
@@ -191,6 +348,8 @@ function brancher() {
     const p = new URLSearchParams(new FormData(form));
     [...p.keys()].forEach((k) => !p.get(k) && p.delete(k));
     if (vue === "registre") p.set("vue", "registre");
+    const commune = new URLSearchParams(location.search).get("commune");
+    if (commune) p.set("commune", commune);
     history.pushState(null, "", "?" + p);
     chercher();
     $("#resultats").focus();
@@ -208,26 +367,70 @@ function brancher() {
     const cible = vue === "registre" ? document.querySelectorAll("#liste tbody tr")[avant]?.querySelector("button") : document.querySelectorAll(".fiche")[avant]?.querySelector("h3");
     if (cible) { cible.tabIndex = cible.tabIndex < 0 ? -1 : cible.tabIndex; cible.focus(); }
   });
+  const relancer = (p, focus) => { history.pushState(null, "", p.toString() ? "?" + p : location.pathname); chercher(); focus?.(); };
+  $("#filtres").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-retirer]");
+    if (!b) return;
+    const p = new URLSearchParams(location.search);
+    (b.dataset.retirer === "tout" ? Object.keys(LIBELLES) : [b.dataset.retirer]).forEach((k) => p.delete(k));
+    relancer(p, () => (document.querySelector("#filtres .pastille") || $("#q")).focus());
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.activeElement?.classList.contains("abrev")) document.activeElement.classList.add("ferme"); });
+  document.addEventListener("focusout", (e) => e.target.classList?.remove("ferme"));
   $("#liste").addEventListener("click", (e) => {
+    const inv = e.target.closest("[data-inverser]");
+    if (inv) { const p = new URLSearchParams(location.search), de = p.get("de"); p.set("de", p.get("a")); p.set("a", de); return relancer(p, () => $("#resultats").focus()); }
+    const prop = e.target.closest("[data-proposer]");
+    if (prop) { const p = new URLSearchParams(location.search); p.set("q", prop.dataset.proposer); return relancer(p, () => $("#resultats").focus()); }
+    const t = e.target.closest("[data-tri]");
+    if (t) {
+      tri = { col: t.dataset.tri, sens: tri.col === t.dataset.tri ? -tri.sens : 1 };
+      chercher();
+      return $(`[data-tri="${tri.col}"]`).focus();
+    }
     const voir = e.target.closest("[data-voir]");
-    if (voir) return ouvrirVue(+voir.dataset.voir, voir.dataset.ligne, voir);
+    if (voir) return ouvrirVue(resultats.find((f) => cle(f) === voir.dataset.voir), voir);
     const corr = e.target.closest("[data-corriger]");
-    if (corr) ouvrirEdition(corr.dataset.corriger, corr);
+    if (corr) return ouvrirEdition(corr.dataset.corriger, corr);
+    const annul = e.target.closest("[data-annuler]");
+    if (annul) annulerCorrection(annul.dataset.annuler);
   });
   $("#export").addEventListener("click", exporter);
   $("#export-corr")?.addEventListener("click", () => {
     const n = Object.keys(corrections).length;
-    if (!n) { $("#compte").textContent = "Aucune correction enregistrée dans ce navigateur."; return; }
-    telecharger(new Blob([JSON.stringify(corrections, null, 1)], { type: "application/json" }), "serdux-corrections.json");
-    $("#compte").textContent = `${n} correction${n > 1 ? "s" : ""} téléchargée${n > 1 ? "s" : ""}.`;
+    if (!n) { dire("Aucune correction enregistrée dans ce navigateur."); return; }
+    telecharger(new Blob([JSON.stringify(corrections, null, 1)], { type: "application/json" }), `original-corrections-${new Date().toISOString().slice(0, 10)}.json`);
+    dire(`${n} correction${n > 1 ? "s" : ""} téléchargée${n > 1 ? "s" : ""}.`);
   });
 
   const cadre = $("#vis-cadre");
   document.querySelectorAll("[data-zoom]").forEach((b) => b.addEventListener("click", () => (+b.dataset.zoom ? zoomer(+b.dataset.zoom > 0 ? 1.25 : 0.8) : ajuster())));
+  $("#vis-ligne").addEventListener("click", allerLigne);
   cadre.addEventListener("wheel", (e) => { e.preventDefault(); const r = cadre.getBoundingClientRect(); zoomer(e.deltaY < 0 ? 1.15 : 0.87, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
-  cadre.addEventListener("pointerdown", (e) => { vis.glisse = [e.clientX - vis.x, e.clientY - vis.y]; cadre.setPointerCapture(e.pointerId); });
-  cadre.addEventListener("pointermove", (e) => { if (vis.glisse) { vis.x = e.clientX - vis.glisse[0]; vis.y = e.clientY - vis.glisse[1]; poser(); } });
-  cadre.addEventListener("pointerup", () => (vis.glisse = null));
+  // un doigt ou la souris déplace, deux doigts pincent, deux appuis rapprochés zooment
+  cadre.addEventListener("pointerdown", (e) => {
+    try { cadre.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
+    vis.ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+    if (vis.ptrs.size === 2) vis.pince = pince();
+    const r = cadre.getBoundingClientRect(), t = vis.tap;
+    if (vis.ptrs.size === 1 && t && e.timeStamp - t.t < 320 && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 30) {
+      zoomer(vis.e >= 3.9 ? 0.5 : 2, e.clientX - r.left, e.clientY - r.top); vis.tap = null;
+    } else vis.tap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+  });
+  cadre.addEventListener("pointermove", (e) => {
+    const avant = vis.ptrs.get(e.pointerId);
+    if (!avant) return;
+    vis.ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+    if (vis.ptrs.size === 2 && vis.pince) {
+      const p = pince(), r = cadre.getBoundingClientRect();
+      vis.x += p.cx - vis.pince.cx; vis.y += p.cy - vis.pince.cy;
+      zoomer(p.d / vis.pince.d, p.cx - r.left, p.cy - r.top);
+      vis.pince = p;
+    } else if (vis.ptrs.size === 1) { vis.x += e.clientX - avant[0]; vis.y += e.clientY - avant[1]; poser(); }
+  });
+  const lacher = (e) => { vis.ptrs.delete(e.pointerId); if (vis.ptrs.size < 2) vis.pince = null; };
+  cadre.addEventListener("pointerup", lacher);
+  cadre.addEventListener("pointercancel", lacher);
   cadre.addEventListener("keydown", (e) => {
     const d = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[e.key];
     if (d) { e.preventDefault(); vis.x += d[0]; vis.y += d[1]; poser(); }
@@ -235,54 +438,135 @@ function brancher() {
     if (e.key === "-") zoomer(0.8);
   });
   $("#vis-fermer").addEventListener("click", () => $("#visionneuse").close());
-  $("#visionneuse").addEventListener("close", () => vis.retour?.focus());
-  $("#edition")?.addEventListener("close", enregistrer);
+  $("#visionneuse").addEventListener("close", () => { vis.ptrs.clear(); vis.retour?.focus(); });
+
+  // menu : depuis les résultats, revenir à la vitrine et à la section demandée
+  document.querySelectorAll(".nav a").forEach((a) => a.addEventListener("click", (e) => {
+    if (a.pathname !== location.pathname) return; // lien vers l'autre page
+    e.preventDefault();
+    if (a.hash === "#q") { $("#q").focus(); $("#q").scrollIntoView({ block: "center", behavior: reduit ? "auto" : "smooth" }); return; }
+    if (location.search) { history.pushState(null, "", location.pathname + a.hash); chercher(); } else history.replaceState(null, "", a.hash);
+    const cible = $(a.hash);
+    cible.scrollIntoView({ behavior: reduit ? "auto" : "smooth" });
+    cible.focus({ preventScroll: true });
+  }));
+
+  if (ADMIN) brancherEdition();
 }
 
-// --- corrections (gardées dans le navigateur, faute de serveur) ---
+// --- corrections (espace de relecture) ---
 let enEdition = null;
+const ERREURS = {
+  age: (v) => v !== "" && !(/^\d{1,3}$/.test(v) && +v <= 120) ? "L’âge doit être un nombre entier de 0 à 120." : "",
+  date_deces: (v) => {
+    if (v === "") return "";
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+    const d = m && new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    if (!m || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) return "Écrivez une date réelle au format AAAA-MM-JJ, par exemple 1857-03-21.";
+    return +m[1] < 1800 || +m[1] > 1970 ? "L’année doit être comprise entre 1800 et 1970." : "";
+  },
+  etat_civil: (v) => v !== "" && !ETAT_CIVIL[v] ? "Choisissez l’état civil dans la liste." : "",
+  par: (v) => v.trim() ? "" : "Indiquez votre nom ou pseudonyme : il signe la relecture.",
+};
+
+function champEdition(k, l, f) {
+  const inc = f.incertain.includes(k) ? `<span class="doute-libelle"> (lecture incertaine)</span>` : "";
+  const aide = k === "date_deces" ? `<span id="aide-${k}" class="aide-champ">Format AAAA-MM-JJ, entre 1800 et 1970.</span>` : "";
+  const decrit = `${k === "date_deces" ? `aide-${k} ` : ""}err-${k}`;
+  const ctrl = k === "etat_civil"
+    ? `<select id="ed-${k}" name="${k}" aria-describedby="${decrit}"><option value="">non renseigné</option>${Object.entries(ETAT_CIVIL).map(([v, t]) => `<option value="${v}"${f[k] === v ? " selected" : ""}>${t}</option>`).join("")}</select>`
+    : `<input id="ed-${k}" name="${k}" type="text"${k === "age" ? ' inputmode="numeric"' : ""} aria-describedby="${decrit}" value="${esc(f[k] ?? "")}">`;
+  return `<div class="champ"><label for="ed-${k}">${l}${inc}</label>${aide}${ctrl}<p id="err-${k}" class="erreur" hidden></p></div>`;
+}
+
 function ouvrirEdition(id, depuis) {
-  const f = appliquer(fiches.find((x) => cle(x) === id));
-  enEdition = { id, depuis, base: fiches.find((x) => cle(x) === id) };
-  $("#ed-titre").textContent = `Corriger la fiche, vue ${vueTxt(f.source.vue)}, ligne ${f.source.ligne ?? "sans numéro"}`;
-  $("#ed-champs").innerHTML = CHAMPS.map(([k, l]) => k === "etat_civil"
-    ? `<div class="champ"><label for="ed-${k}">${l}</label><select id="ed-${k}" name="${k}"><option value="">non renseigné</option>${Object.entries(ETAT_CIVIL).map(([v, t]) => `<option value="${v}"${f[k] === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>`
-    : `<div class="champ"><label for="ed-${k}">${l}${k === "date_deces" ? " (AAAA-MM-JJ)" : ""}${f.incertain.includes(k) ? ", lecture incertaine" : ""}</label><input id="ed-${k}" name="${k}" ${k === "age" ? 'type="number" min="0" max="120"' : 'type="text"'} value="${esc(f[k] ?? "")}"></div>`).join("")
-    + `<div class="champ"><label for="ed-par">Votre nom ou pseudonyme</label><input id="ed-par" name="par" type="text" required autocomplete="nickname" value="${esc(localStorage.getItem("serdux-nom") || "")}"></div>`;
+  const base = fiches.find((x) => cle(x) === id), f = appliquer(base);
+  enEdition = { id, depuis, base, f };
+  $("#ed-titre").textContent = `Relire la fiche, page ${f.source.vue} du registre, ligne ${f.source.ligne ?? "sans numéro"}`;
+  $("#ed-champs").innerHTML = CHAMPS.map(([k, l]) => champEdition(k, l, f)).join("")
+    + `<div class="champ"><label for="ed-par">Votre nom ou pseudonyme <span aria-hidden="true">*</span></label><input id="ed-par" name="par" type="text" required aria-required="true" autocomplete="nickname" aria-describedby="err-par" value="${esc(localStorage.getItem("serdux-nom") || "")}"><p id="err-par" class="erreur" hidden></p></div>`;
   $("#edition").showModal();
 }
 
-function enregistrer() {
-  const d = $("#edition");
-  if (!enEdition) return;
-  const { id, depuis, base } = enEdition;
-  enEdition = null;
-  if (d.returnValue !== "enregistrer") return depuis.focus();
-  const fd = new FormData($("#ed-form"));
-  const par = (fd.get("par") || "").trim() || "anonyme";
-  localStorage.setItem("serdux-nom", par);
-  const valeurs = {};
-  let change = false;
-  CHAMPS.forEach(([k]) => {
-    let v = (fd.get(k) ?? "").trim();
-    v = v === "" ? null : k === "age" ? parseInt(v, 10) : v;
-    valeurs[k] = v;
-    if (v !== (base[k] ?? null)) change = true;
+// vérifie les champs demandés, affiche les messages sous chaque champ, place le focus sur le premier en erreur
+function verifier(noms) {
+  let premier = null;
+  noms.forEach((k) => {
+    const el = $(`#ed-${k}`), msg = ERREURS[k] ? ERREURS[k](el.value.trim()) : "", err = $(`#err-${k}`);
+    err.textContent = msg; err.hidden = !msg;
+    if (msg) { el.setAttribute("aria-invalid", "true"); premier ??= el; } else el.removeAttribute("aria-invalid");
   });
-  corrections[id] = { valeurs, validation: { statut: change ? "corrige" : "valide", par, le: new Date().toISOString().slice(0, 10) } };
-  localStorage.setItem(CLE_CORR, JSON.stringify(corrections));
+  premier?.focus();
+  return !premier;
+}
+
+async function sauver(id, c, message) {
+  if (c) corrections[id] = c; else delete corrections[id];
+  try { await STOCKAGE.enregistrer(id, c); } catch { dire("La correction n’a pas pu être enregistrée."); return; }
   const y = scrollY;
   chercher();
   scrollTo(0, y);
-  $("#compte").textContent = `Fiche ${change ? "corrigée" : "validée"} par ${par}. Elle est enregistrée dans ce navigateur.`;
+  dire(message);
+}
+
+async function enregistrerEdition(mode) {
+  const { id, base, f, depuis } = enEdition;
+  if (!verifier(mode === "valider" ? ["par"] : [...CHAMPS.map(([k]) => k), "par"])) return;
+  const par = $("#ed-par").value.trim();
+  localStorage.setItem("serdux-nom", par);
+  const le = new Date().toISOString().slice(0, 10);
+  const valeurs = {}, changes = [];
+  CHAMPS.forEach(([k]) => {
+    let v = mode === "valider" ? f[k] ?? null : $(`#ed-${k}`).value.trim();
+    if (mode !== "valider") v = v === "" ? null : k === "age" ? parseInt(v, 10) : v;
+    valeurs[k] = v;
+    if (v !== (base[k] ?? null)) changes.push(k);
+  });
+  const corrige = mode !== "valider" && changes.length > 0;
+  // un champ relu et corrigé n'est plus incertain ; une fiche validée telle quelle non plus
+  const incertain = mode === "valider" ? [] : base.incertain.filter((k) => !changes.includes(k));
+  enEdition = null;
+  $("#edition").close();
+  await sauver(id, { valeurs, incertain, validation: { statut: corrige ? "corrige" : "valide", par, le } },
+    corrige ? `Fiche corrigée par ${par} (${changes.length} champ${changes.length > 1 ? "s" : ""}). Elle est enregistrée dans ce navigateur.`
+      : `Fiche validée telle quelle par ${par}. Elle est enregistrée dans ce navigateur.`);
+  (document.querySelector(`[data-corriger="${id}"]`) || depuis)?.focus();
+}
+
+async function annulerCorrection(id) {
+  await sauver(id, null, "Correction annulée : la fiche revient à la transcription automatique.");
   document.querySelector(`[data-corriger="${id}"]`)?.focus();
+}
+
+function brancherEdition() {
+  $("#ed-form").addEventListener("submit", (e) => { e.preventDefault(); enregistrerEdition("corriger"); });
+  $("#ed-valider").addEventListener("click", () => enregistrerEdition("valider"));
+  $("#ed-annuler").addEventListener("click", () => $("#edition").close());
+  $("#edition").addEventListener("close", () => { if (enEdition) { enEdition.depuis?.focus(); enEdition = null; } });
+  $("#import-corr").addEventListener("click", () => $("#import-fichier").click());
+  $("#import-fichier").addEventListener("change", async (e) => {
+    const fichier = e.target.files[0];
+    e.target.value = "";
+    if (!fichier) return;
+    let lues;
+    try { lues = JSON.parse(await fichier.text()); } catch { dire("Ce fichier n’est pas un fichier de corrections valide."); return; }
+    const connues = new Set(fiches.map(cle));
+    const bonnes = Object.entries(lues ?? {}).filter(([id, c]) => connues.has(id) && c?.valeurs && STATUTS[c?.validation?.statut]);
+    for (const [id, c] of bonnes) { corrections[id] = c; await STOCKAGE.enregistrer(id, c); }
+    chercher();
+    dire(`${bonnes.length} correction${bonnes.length > 1 ? "s" : ""} importée${bonnes.length > 1 ? "s" : ""}${Object.keys(lues ?? {}).length > bonnes.length ? ", les autres entrées du fichier ont été ignorées" : ""}.`);
+  });
 }
 
 function exporter() {
   const cols = ["vue", "ligne", ...CHAMPS.map(([k]) => k), "statut", "incertain"];
   const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const rows = resultats.map((f) => [f.source.vue, f.source.ligne, ...CHAMPS.map(([k]) => f[k]), f.validation.statut, f.incertain.join(" ")].map(cell).join(";"));
-  telecharger(new Blob(["\ufeff" + [cols.join(";"), ...rows].join("\r\n")], { type: "text/csv" }), "serdux-fiches.csv");
+  const p = new URLSearchParams(location.search);
+  const sujet = norm([p.get("q"), p.get("commune"), p.get("de"), p.get("a")].filter(Boolean).join(" ")).replace(/ /g, "-") || "toutes";
+  const nom = `original-${sujet}-${new Date().toISOString().slice(0, 10)}.csv`;
+  telecharger(new Blob(["\ufeff" + [cols.join(";"), ...rows].join("\r\n")], { type: "text/csv" }), nom);
+  dire(`${pluriel(rows.length, "fiche")} exportée${rows.length > 1 ? "s" : ""} dans ${nom}.`);
 }
 
 function telecharger(blob, nom) {
@@ -292,11 +576,13 @@ function telecharger(blob, nom) {
 }
 
 (window.FICHES ? Promise.resolve(window.FICHES) : fetch("data/index.json").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }))
-  .then((data) => {
-    fiches = data.map((f, i) => ({ ...f, _i: i, _mots: norm([f.nom, f.prenoms, f.domicile].join(" ")).split(" ").filter(Boolean) }));
+  .then(async (data) => {
+    if (ADMIN) Object.assign(corrections, await STOCKAGE.charger().catch(() => ({})));
+    fiches = data.map((f, i) => ({ ...f, _i: i, _nom: norm(f.nom).split(" "), _mots: norm([f.nom, f.prenoms, f.domicile].join(" ")).split(" ").filter(Boolean) }));
     brancher();
     if (!ADMIN) vitrine();
     chercher();
+    if (location.search && !ADMIN) $("#resultats").scrollIntoView();
   })
   .catch(() => {
     $("#compte").textContent = "";
@@ -304,7 +590,6 @@ function telecharger(blob, nom) {
   });
 
 // --- vitrine de la page publique (chiffres tirés des fiches, rien d'inventé) ---
-const reduit = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function aller(params) {
   history.pushState(null, "", "?" + new URLSearchParams(params));
@@ -314,36 +599,71 @@ function aller(params) {
 }
 
 function vitrine() {
-  const nb = fiches.length.toLocaleString("fr-FR");
-  $("#total-vies").textContent = nb;
+  const totalFiches = fiches.length.toLocaleString("fr-FR");
+  $("#total-vies").textContent = totalFiches;
 
-  // frise : un mois par barre, de la première à la dernière année bien couverte
-  const parMois = {};
-  fiches.forEach((f) => { const m = (f.date_deces || "").slice(0, 7); if (/^\d{4}-\d{2}$/.test(m)) parMois[m] = (parMois[m] || 0) + 1; });
-  const annees = [1855, 1856, 1857, 1858, 1859, 1860];
+  // frise : années tirées des données (celles qui pèsent au moins 1 % des décès datés, et l'intervalle entre elles)
+  const parMois = {}, parAn = {};
+  fiches.forEach((f) => {
+    const m = (f.date_deces || "").slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(m)) return;
+    parMois[m] = (parMois[m] || 0) + 1; parAn[m.slice(0, 4)] = (parAn[m.slice(0, 4)] || 0) + 1;
+  });
+  const dates = Object.values(parAn).reduce((t, n) => t + n, 0);
+  const fortes = Object.keys(parAn).filter((y) => parAn[y] >= dates / 100).map(Number);
+  const y0 = Math.min(...fortes), y1 = Math.max(...fortes);
+  const annees = Array.from({ length: y1 - y0 + 1 }, (_, i) => y0 + i);
   const mois = annees.flatMap((y) => Array.from({ length: 12 }, (_, i) => `${y}-${String(i + 1).padStart(2, "0")}`));
-  const max = Math.max(...mois.map((m) => parMois[m] || 0));
-  const total = mois.reduce((t, m) => t + (parMois[m] || 0), 0);
-  $("#frise-resume").textContent = `${total.toLocaleString("fr-FR")} décès datés entre 1855 et 1860. Chaque barre est un mois ; choisissez une année pour voir ses fiches.`;
-  $("#frise-graphe").innerHTML = `<div class="barres" aria-hidden="true">${mois.map((m) => {
-    const n = parMois[m] || 0;
-    return `<span class="barre-mois" style="--h:${(n / max).toFixed(3)}" title="${MOIS[+m.slice(5) - 1]} ${m.slice(0, 4)} : ${n} décès"></span>`;
-  }).join("")}</div><div class="annees">${annees.map((y) => {
-    const n = mois.filter((m) => m.startsWith(y)).reduce((t, m) => t + (parMois[m] || 0), 0);
-    return `<button type="button" class="annee" data-annee="${y}">${y}<span class="annee-n">${n} décès</span></button>`;
-  }).join("")}</div>`;
-  $("#frise-graphe").addEventListener("click", (e) => { const b = e.target.closest("[data-annee]"); if (b) aller({ de: b.dataset.annee, a: b.dataset.annee }); });
+  const nb = (m) => parMois[m] || 0;
+  const max = Math.max(...mois.map(nb));
+  const total = mois.reduce((t, m) => t + nb(m), 0);
+  const nomMois = (m) => `${MOIS[+m.slice(5) - 1]} ${m.slice(0, 4)}`;
+  $("#frise-resume").textContent = `${total.toLocaleString("fr-FR")} décès datés entre ${y0} et ${y1}${dates > total ? `, et ${dates - total} en dehors de cette période` : ""}. Chaque barre est un mois ; choisissez une année pour voir ses fiches.`;
+  const g = $("#frise-graphe");
+  g.style.setProperty("--n", mois.length);
+  g.innerHTML = `<p class="frise-valeur" id="frise-valeur" aria-hidden="true">Survolez, touchez ou parcourez les mois au clavier.</p>
+    <div class="barres" role="slider" tabindex="0" aria-label="Décès par mois, flèches gauche et droite pour parcourir" aria-valuemin="0" aria-valuemax="${mois.length - 1}" aria-valuenow="0" aria-valuetext="${nomMois(mois[0])} : ${nb(mois[0])} décès">
+    ${mois.map((m) => `<span class="barre-mois" style="--h:${(nb(m) / max).toFixed(3)}"></span>`).join("")}</div>
+    <div class="annees">${annees.map((y) => `<button type="button" class="annee" data-annee="${y}">${y}<span class="annee-n">${parAn[y] || 0} décès</span></button>`).join("")}</div>`;
+  const barres = g.querySelector(".barres");
+  const choisir = (i) => {
+    i = Math.max(0, Math.min(mois.length - 1, i));
+    g.querySelector(".actif")?.classList.remove("actif");
+    barres.children[i].classList.add("actif");
+    barres.setAttribute("aria-valuenow", i);
+    barres.setAttribute("aria-valuetext", `${nomMois(mois[i])} : ${nb(mois[i])} décès`);
+    $("#frise-valeur").innerHTML = `<strong>${nomMois(mois[i])}</strong> : ${nb(mois[i])} décès`;
+    return i;
+  };
+  let courant = 0;
+  const sous = (e) => { const r = barres.getBoundingClientRect(); return Math.floor(((e.clientX - r.left) / r.width) * mois.length); };
+  barres.addEventListener("pointermove", (e) => { courant = choisir(sous(e)); });
+  barres.addEventListener("pointerdown", (e) => { courant = choisir(sous(e)); });
+  barres.addEventListener("focus", () => { courant = choisir(courant); });
+  barres.addEventListener("keydown", (e) => {
+    const pas = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -12, PageUp: 12, Home: -1e4, End: 1e4 }[e.key];
+    if (pas) { e.preventDefault(); courant = choisir(courant + pas); }
+  });
+  g.addEventListener("click", (e) => { const b = e.target.closest("[data-annee]"); if (b) aller({ de: b.dataset.annee, a: b.dataset.annee }); });
+  // le même contenu en tableau pour les lecteurs d'écran
+  $("#frise-tableau").innerHTML = `<div class="sr"><table><caption>Décès datés par mois et par année</caption>
+    <thead><tr><th scope="col">Année</th>${MOIS.map((m) => `<th scope="col">${m}</th>`).join("")}<th scope="col">Total</th></tr></thead>
+    <tbody>${annees.map((y) => `<tr><th scope="row">${y}</th>${MOIS.map((_, i) => `<td>${nb(`${y}-${String(i + 1).padStart(2, "0")}`)}</td>`).join("")}<td>${parAn[y] || 0}</td></tr>`).join("")}</tbody></table></div>`;
 
   // communes : premier lieu du domicile (« Seloncourt né à … » -> Seloncourt)
+  // regroupées comme le filtre (accents et casse ignorés), affichées sous leur graphie la plus fréquente
   const parCommune = {};
   fiches.forEach((f) => {
-    const c = (f.domicile || "").split(/,| n[ée]e? | \+ /)[0].replace(/^\+\s*/, "").trim();
-    if (c && c.length > 2 && !/^(id|idem|\?)$/i.test(c)) parCommune[c] = (parCommune[c] || 0) + 1;
+    const c = communeDe(f), k = norm(c);
+    if (!k) return;
+    const e = (parCommune[k] ??= { n: 0, graphies: {} });
+    e.n++; e.graphies[c] = (e.graphies[c] || 0) + 1;
   });
-  const top = Object.entries(parCommune).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  const top = Object.values(parCommune).sort((a, b) => b.n - a.n).slice(0, 10)
+    .map((e) => [Object.entries(e.graphies).sort((a, b) => b[1] - a[1])[0][0], e.n]);
   $("#communes-liste").innerHTML = top.map(([c, n]) => `<li><button type="button" class="commune" data-commune="${esc(c)}" style="--w:${(n / top[0][1]).toFixed(3)}">
     <span class="commune-nom">${esc(c)}</span><span class="commune-n">${n} fiches</span><span class="commune-barre" aria-hidden="true"></span></button></li>`).join("");
-  $("#communes-liste").addEventListener("click", (e) => { const b = e.target.closest("[data-commune]"); if (b) aller({ q: b.dataset.commune }); });
+  $("#communes-liste").addEventListener("click", (e) => { const b = e.target.closest("[data-commune]"); if (b) aller({ commune: b.dataset.commune }); });
 
   // les barres poussent quand elles entrent à l'écran
   const io = new IntersectionObserver((es) => es.forEach((x) => { if (x.isIntersecting) { x.target.classList.add("vu"); io.unobserve(x.target); } }), { threshold: 0.25 });

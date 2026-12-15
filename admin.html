@@ -3,27 +3,37 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Administration, Original</title>
+<title>Espace de relecture, Original</title>
 <meta name="robots" content="noindex">
-<meta name="description" content="Recherche dans la table des successions et absences du bureau de l’Enregistrement de Montbéliard, cote 15Q375.">
-<link rel="preconnect" href="https://api.fontshare.com">
-<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=sentient@300,400&display=swap">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=6">
+<meta name="description" content="Espace de relecture d’Original : corriger et valider les fiches des successions de Montbéliard.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css?v=9">
 </head>
 <body data-mode="admin">
-<a class="evitement" href="#resultats">Aller aux résultats</a>
-<header class="barre">
+<a class="evitement" href="#q">Aller à la recherche</a>
+<header class="barre barre-sombre">
   <div class="conteneur barre-int">
     <p class="marque"><a href="./">Original</a></p>
-    <p class="cote">Administration : corriger et valider les fiches. <a href="./">Voir le site public</a></p>
+    <nav aria-label="Sections">
+      <ul class="nav">
+        <li><a href="#q">Rechercher</a></li>
+        <li><a href="./#methode">La méthode</a></li>
+        <li><a href="./#frise">Les décès</a></li>
+        <li><a href="./#communes">Les communes</a></li>
+      </ul>
+    </nav>
+  </div>
+  <div class="bandeau-relecture">
+    <p class="conteneur"><strong>Mode relecture.</strong> Vous corrigez et validez les fiches ; le public ne voit pas ces boutons. <a href="./">Revenir au site public</a></p>
   </div>
 </header>
 
 <main class="conteneur">
   <form id="recherche" class="recherche" role="search" action="./" method="get">
-    <h1>Relire et valider les fiches</h1>
+    <h1>Espace de relecture : relire et valider les fiches</h1>
     <p class="aide">Nom, prénom ou commune. L’orthographe du registre varie : la recherche accepte les graphies proches.</p>
+    <p class="alerte">Vos corrections ne sont gardées que dans ce navigateur. Téléchargez-les avec « Télécharger mes corrections » et envoyez le fichier à l’équipe, sinon elles seront perdues si vous videz le navigateur ou changez d’appareil.</p>
     <div class="champs">
       <div class="champ champ-q">
         <label for="q">Nom, prénom ou commune</label>
@@ -61,8 +71,13 @@
         </div>
         <button type="button" id="export" class="lien-bouton">Exporter en CSV</button>
         <button type="button" id="export-corr" class="lien-bouton">Télécharger mes corrections</button>
+        <button type="button" id="import-corr" class="lien-bouton">Importer des corrections</button>
+        <input type="file" id="import-fichier" accept="application/json,.json" hidden>
       </div>
     </div>
+    <div id="filtres" class="filtres" hidden></div>
+    <p id="message" class="message" role="status" aria-live="polite"></p>
+    <p class="avertissement"><strong>Transcription automatique, à vérifier.</strong> Les fiches « À vérifier » ont été lues par une IA : comparez-les avec l’image du registre avant de les citer. Une <svg class="doute-icone" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="7"/><path d="M6.1 6.2a1.9 1.9 0 1 1 2.7 1.7c-.5.3-.8.6-.8 1.2v.5M8 11.4v.2"/></svg> marque une lecture incertaine.</p>
     <div id="liste" class="liste">
       <noscript><p class="etat">Cette recherche a besoin de JavaScript. Les données brutes sont dans <a href="data/index.json">data/index.json</a>.</p></noscript>
     </div>
@@ -72,38 +87,41 @@
 
 <footer class="pied">
   <div class="conteneur">
-    <p>Transcription automatique par une IA de vision, à vérifier sur l’image. Archives : bureau de l’Enregistrement de Montbéliard, série Q, cote 15Q375. Projet Original, hackathon PSM 2026.</p>
+    <p>Espace de relecture d’Original. Transcription automatique par une IA de vision, à vérifier sur l’image. Archives : bureau de l’Enregistrement de Montbéliard, série Q, cote 15Q375. Hackathon PSM 2026.</p>
   </div>
 </footer>
 
 <dialog id="visionneuse" class="visionneuse" aria-labelledby="vis-titre">
   <div class="vis-barre">
     <h2 id="vis-titre">Vue</h2>
-    <div class="vis-outils">
-      <button type="button" class="bouton" data-zoom="-1" aria-label="Dézoomer">−</button>
-      <button type="button" class="bouton" data-zoom="0">Ajuster</button>
-      <button type="button" class="bouton" data-zoom="1" aria-label="Zoomer">+</button>
-      <button type="button" class="bouton" id="vis-fermer">Fermer</button>
-    </div>
+    <button type="button" class="bouton" id="vis-fermer">Fermer</button>
   </div>
-  <p class="vis-aide">Faites glisser pour déplacer, molette ou boutons pour zoomer. La ligne se lit de la page gauche à la page droite, à la même hauteur.</p>
-  <div id="vis-cadre" class="vis-cadre" tabindex="0" aria-label="Image du registre, flèches pour déplacer">
+  <p id="vis-aide" class="vis-aide">Faites glisser pour déplacer, molette ou boutons pour zoomer.</p>
+  <div id="vis-cadre" class="vis-cadre" tabindex="0" aria-label="Image du registre : flèches pour déplacer, plus et moins pour zoomer">
   </div>
+  <div class="vis-outils" role="group" aria-label="Zoom de l’image">
+    <button type="button" class="bouton" data-zoom="-1" aria-label="Dézoomer">−</button>
+    <button type="button" class="bouton" data-zoom="0">Voir toute la page</button>
+    <button type="button" class="bouton" id="vis-ligne">Revenir à la ligne</button>
+    <button type="button" class="bouton" data-zoom="1" aria-label="Zoomer">+</button>
+  </div>
+  <p id="vis-annonce" class="sr" aria-live="polite"></p>
 </dialog>
 
 <dialog id="edition" class="edition" aria-labelledby="ed-titre">
-  <form id="ed-form" method="dialog">
+  <form id="ed-form" novalidate>
     <h2 id="ed-titre">Corriger la fiche</h2>
-    <p class="aide">Les corrections sont gardées dans ce navigateur. Téléchargez-les ensuite (bouton près des résultats) et envoyez le fichier à l’équipe pour qu’elles entrent dans les données.</p>
+    <p class="aide">Comparez chaque champ avec l’image. Les champs marqués d’une étoile sont obligatoires.</p>
     <div id="ed-champs" class="ed-champs"></div>
     <div class="ed-actions">
-      <button type="submit" class="bouton" value="annuler" formnovalidate>Annuler</button>
-      <button type="submit" class="bouton bouton-plein" value="enregistrer">Enregistrer la correction</button>
+      <button type="button" class="lien-bouton" id="ed-annuler">Annuler</button>
+      <button type="button" class="bouton" id="ed-valider">Valider tel quel</button>
+      <button type="submit" class="bouton bouton-plein">Enregistrer la correction</button>
     </div>
   </form>
 </dialog>
 
-<script src="data/index.js?v=6"></script>
-<script src="app.js?v=6"></script>
+<script src="data/index.js?v=9" defer></script>
+<script src="app.js?v=9" defer></script>
 </body>
 </html>
