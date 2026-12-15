@@ -7,6 +7,11 @@ const CHAMPS = [
   ["etat_civil", "État civil"], ["domicile", "Domicile"], ["date_deces", "Date de décès"],
   ["heritiers", "Héritiers"],
 ];
+// colonnes du tableau dans l'ordre de la double page du registre
+const COLONNES_REGISTRE = [["ligne", "N°"], ["nom", "Nom"], ["prenoms", "Prénoms"], ["profession", "Profession"], ["domicile", "Domicile"], ["age", "Âge"],
+  ["date_deces", "Date du décès"], ["etat_civil", "Situation"], ["heritiers", "Héritiers"], ["vue", "Page"], ["statut", "Statut"]];
+const TRIS = { "": "Pertinence", nom: "Nom, de A à Z", date: "Date du décès, la plus ancienne d’abord", "-date": "Date du décès, la plus récente d’abord", age: "Âge, le plus jeune d’abord", "-age": "Âge, le plus âgé d’abord", commune: "Commune, de A à Z", vue: "Ordre du registre" };
+const DEPOT = "https://github.com/ElPistone/SERD-UX";
 const ETAT_CIVIL = { celibataire: "célibataire", marie: "marié(e)", veuf: "veuf", veuve: "veuve" };
 const STATUTS = { a_verifier: "À vérifier", valide: "Validée", corrige: "Corrigée" };
 const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
@@ -16,7 +21,9 @@ const CLE_CORR = "serdux-corrections";
 
 const $ = (s) => document.querySelector(s);
 const ADMIN = document.body.dataset.mode === "admin"; // la page publique ne montre ni correction ni brouillon local
-let fiches = [], resultats = [], affiches = 0, vue = "fiches", tri = { col: null, sens: 1 };
+let fiches = [], resultats = [], affiches = 0, vue = "fiches", tri = { col: null, sens: 1 }, choisie = null;
+const large = matchMedia("(min-width: 75rem)"); // assez large pour montrer le registre à côté de la liste
+const propositions = JSON.parse(localStorage.getItem("original-propositions") || "{}");
 const dire = (t) => { $("#message").textContent = t; };
 const ICONE_CROIX = `<svg viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M1 1l8 8M9 1l-8 8"/></svg>`;
 const corrections = {};
@@ -85,13 +92,42 @@ function rangMot(q, f) {
   const tol = q.length >= 7 ? 2 : q.length >= 4 ? 1 : 0;
   let d = tol + 1;
   for (const m of f._mots) d = Math.min(d, levenshtein(q, m, tol));
-  return tol && d <= tol ? 2 + d : null;
+  if (tol && d <= tol) return 2 + d;
+  // en dernier recours, même prononciation (Mathey / Mattei, Schmitt / Chmit)
+  return q.length >= 4 && f._phon.includes(phon(q)) ? 5 : null;
 }
 
-// commune d'une fiche : le premier lieu du domicile (« Seloncourt né à … » -> Seloncourt). Même règle pour compter et pour filtrer.
+// clé phonétique simplifiée du français, pour les graphies d'époque
+function phon(w) {
+  return w.replace(/ph/g, "f").replace(/sch|sh/g, "ch").replace(/h/g, "").replace(/[ckq]/g, "k").replace(/z/g, "s").replace(/y/g, "i")
+    .replace(/eau|au/g, "o").replace(/ai|ei/g, "e").replace(/(.)\1+/g, "$1").replace(/(?<=...)[estdx]$/, "");
+}
+
+// commune d'une fiche : le premier lieu du domicile (« Seloncourt né à … » -> Seloncourt), rapproché de la commune officielle
+// (Vx Charmont -> Vieux-Charmont, Voujaucourt -> Voujeaucourt). Même règle pour la liste, la carte et le filtre.
+const cleCommune = (c) => norm(c).replace(/\bvx\b/g, "vieux").replace(/\bgd\b/g, "grand").replace(/\bste\b/g, "sainte").replace(/\bst\b/g, "saint");
+const GEO = { index: new Map(), pma: [], cache: new Map() };
+function preparerGeo(geo) {
+  for (const c of geo?.communes || []) {
+    const k = cleCommune(c.nom);
+    if (!GEO.index.has(k) || c.pma) GEO.index.set(k, c);
+    if (c.pma) GEO.pma.push([k, c]);
+  }
+}
+function resoudreCommune(texte) {
+  const k = cleCommune(texte);
+  if (!k) return null;
+  if (GEO.cache.has(k)) return GEO.cache.get(k);
+  let c = GEO.pma.find(([n]) => n === k)?.[1] || GEO.pma.find(([n]) => n.startsWith(k + " "))?.[1] || GEO.index.get(k);
+  if (!c && k.length >= 6) c = GEO.pma.find(([n]) => levenshtein(k, n, 2) <= 2)?.[1];
+  GEO.cache.set(k, c || null);
+  return c || null;
+}
 function communeDe(f) {
-  const c = (f.domicile || "").split(/,| n[ée]e? | \+ /)[0].replace(/^\+\s*/, "").trim();
-  return c.length > 2 && !/^(id|idem|\?)$/i.test(c) ? c : "";
+  if (f._commune !== undefined) return f._commune;
+  const brut = (f.domicile || "").replace(/^\s*\+?\s*n[ée]e?\s+(à|a)\s+/i, "").split(/,| n[ée]e? | \+ | morte? /)[0].replace(/^\+\s*/, "").trim();
+  const ok = brut.length > 2 && !/^(id|idem|\?)$/i.test(brut);
+  return (f._commune = ok ? resoudreCommune(brut)?.nom || brut : "");
 }
 const pluriel = (n, mot) => `${n.toLocaleString("fr-FR")} ${mot}${n > 1 ? "s" : ""}`;
 
@@ -103,11 +139,18 @@ function appliquer(f) {
 function chercher() {
   const p = new URLSearchParams(location.search);
   const q = norm(p.get("q")).split(" ").filter(Boolean);
-  const de = parseInt(p.get("de"), 10), a = parseInt(p.get("a"), 10), statut = p.get("statut") || "", commune = p.get("commune") || "";
+  const de = parseInt(p.get("de"), 10), a = parseInt(p.get("a"), 10), statut = p.get("statut") || "", commune = p.get("commune") || "", metier = norm(p.get("metier"));
   $("#q").value = p.get("q") || ""; $("#de").value = p.get("de") || ""; $("#a").value = p.get("a") || ""; $("#statut").value = statut;
+  if ($("#commune")) $("#commune").value = commune;
+  if ($("#metier")) $("#metier").value = p.get("metier") || "";
+  const t = TRIS[p.get("tri")] ? p.get("tri") : "";
+  tri = t ? { col: t.replace(/^-/, ""), sens: t.startsWith("-") ? -1 : 1 } : { col: null, sens: 1 };
+  if ($("#tri")) $("#tri").value = t;
+  const affiner = document.querySelector(".affiner");
+  if (affiner && (commune || metier || de || a || statut)) affiner.open = true;
   vue = p.get("vue") === "registre" ? "registre" : "fiches";
   // page publique : la vitrine tant qu'on ne cherche rien, les résultats dès qu'on cherche
-  const requete = !!(q.length || de || a || statut || commune);
+  const requete = !!(q.length || de || a || statut || commune || metier || p.get("tri"));
   document.body.classList.toggle("a-requete", requete);
   document.querySelectorAll(".onglet").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.vue === vue)));
 
@@ -122,13 +165,13 @@ function chercher() {
   pastilles(p);
   dire("");
 
-  const nc = norm(commune);
   let proches = 0;
   resultats = [];
   for (const base of fiches) {
     const f = appliquer(base);
     if (statut && f.validation.statut !== statut) continue;
-    if (nc && norm(communeDe(f)) !== nc) continue;
+    if (commune && communeDe(base) !== commune) continue;
+    if (metier && !norm(f.profession).includes(metier)) continue;
     const y = annee(f);
     if ((de || a) && !y) continue;
     if ((de && y < de) || (a && y > a)) continue;
@@ -140,15 +183,16 @@ function chercher() {
     resultats.push(f);
   }
   if (q.length) resultats.sort((x, y) => x._score - y._score || x._i - y._i);
-  if (tri.col) resultats.sort((x, y) => comparer(valeurTri(x, tri.col), valeurTri(y, tri.col)) * tri.sens);
+  if (tri.col) resultats.sort((x, y) => comparer(valeurTri(x, tri.col), valeurTri(y, tri.col), tri.sens) || x._i - y._i);
   affiches = 0;
   $("#liste").innerHTML = "";
   const n = resultats.length;
   if (!requete) $("#compte").textContent = `${pluriel(fiches.length, "fiche")} dans le registre. Tapez un nom pour commencer, ou parcourez-les ci-dessous.`;
   else if (q.length && proches) $("#compte").textContent = `${pluriel(n, "fiche")} : ${pluriel(n - proches, "exacte")}, ${proches} graphie${proches > 1 ? "s" : ""} proche${proches > 1 ? "s" : ""}.`;
-  else $("#compte").textContent = `${pluriel(n, "fiche")}${commune ? ` à ${commune}` : ""}.`;
+  else $("#compte").textContent = `${pluriel(n, "fiche")}${commune ? ` à ${commune}` : ""}${metier ? `, métier « ${p.get("metier")} »` : ""}.`;
+  if (choisie && !resultats.some((f) => cle(f) === choisie)) montrerSource(null);
   if (!resultats.length) {
-    $("#liste").innerHTML = aucunResultat({ q, de, a, statut, commune, parStatut });
+    $("#liste").innerHTML = aucunResultat({ q, de, a, statut, commune, metier, parStatut });
     $("#plus-zone").hidden = true;
     return;
   }
@@ -156,7 +200,7 @@ function chercher() {
 }
 
 // pourquoi rien ne correspond, et quoi faire
-function aucunResultat({ q, de, a, statut, commune, parStatut }) {
+function aucunResultat({ q, de, a, statut, commune, metier, parStatut }) {
   let titre = "Aucune fiche ne correspond.", texte = "Retirez un filtre ci-dessus, ou essayez un nom plus court : les premières lettres suffisent.", actions = "";
   if (de && a && de > a) {
     titre = `La période est inversée : ${de} vient après ${a}.`;
@@ -169,15 +213,15 @@ function aucunResultat({ q, de, a, statut, commune, parStatut }) {
     const cherche = q.join(" ");
     const noms = [...new Set(fiches.map((f) => f.nom).filter(Boolean))]
       .map((nom) => [nom, levenshtein(cherche, norm(nom), 99)]).sort((x, y) => x[1] - y[1]).slice(0, 3).map(([nom]) => nom);
-    titre = `Aucun nom ne ressemble assez à « ${esc(cherche)} »${commune || de || a || statut ? " avec ces filtres" : ""}.`;
+    titre = `Aucun nom ne ressemble assez à « ${esc(cherche)} »${commune || de || a || statut || metier ? " avec ces filtres" : ""}.`;
     texte = "Les noms les plus proches dans le registre :";
-    actions = noms.map((nom) => `<button type="button" class="pastille" data-proposer="${esc(nom)}">${esc(nom)}</button>`).join("");
+    actions = noms.map((nom) => `<button type="button" class="pastille" data-suggerer="${esc(nom)}">${esc(nom)}</button>`).join("");
   }
   return `<div class="etat"><p><strong>${titre}</strong></p><p>${texte}</p>${actions ? `<div class="propositions">${actions}</div>` : ""}</div>`;
 }
 
 // filtres actifs, chacun retirable, et « Effacer la recherche »
-const LIBELLES = { q: "Nom", de: "À partir de", a: "Jusqu’à", statut: "Statut", commune: "Commune" };
+const LIBELLES = { q: "Nom", commune: "Commune", metier: "Métier", de: "À partir de", a: "Jusqu’à", statut: "Statut" };
 function pastilles(p) {
   const actifs = Object.keys(LIBELLES).filter((k) => p.get(k));
   const zone = $("#filtres");
@@ -191,14 +235,17 @@ function pastilles(p) {
 // tri des colonnes du registre
 function valeurTri(f, col) {
   if (col === "vue") return f.source.vue * 10000 + (f.source.ligne ?? 0);
+  if (col === "date" || col === "date_deces") return f.date_deces || null;
+  if (col === "commune") return norm(communeDe(f)) || null;
   if (col === "ligne") return f.source.ligne;
   if (col === "statut") return STATUTS[f.validation.statut];
   return col === "age" ? f.age : f[col] == null ? null : norm(f[col]);
 }
-function comparer(x, y) {
+// les valeurs vides vont toujours à la fin, quel que soit le sens
+function comparer(x, y, sens = 1) {
   if (x == null || x === "") return y == null || y === "" ? 0 : 1;
   if (y == null || y === "") return -1;
-  return typeof x === "number" ? x - y : x.localeCompare(y, "fr");
+  return (typeof x === "number" ? x - y : x.localeCompare(y, "fr")) * sens;
 }
 
 function afficherSuite() {
@@ -246,42 +293,96 @@ function badge(f) {
   return `<span class="badge badge-${s}">${STATUTS[s] || s}</span>`;
 }
 
+// ce qu'a lu l'IA, ce qu'un humain a validé, ce que le visiteur a proposé : toujours visibles
+function provenance(f, k) {
+  const ia = f.lecture_ia && k in f.lecture_ia ? `<span class="provenance">L’IA avait lu « ${esc(f.lecture_ia[k] ?? "rien")} »</span>` : "";
+  const prop = propositions[`${cle(f)}|${k}`];
+  return ia + (prop ? `<span class="provenance proposee">Vous avez proposé « ${esc(prop.valeur)} », en attente de relecture</span>` : "");
+}
+const ICONE_CRAYON = `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 13.5l.8-3.2 7.6-7.6 2.4 2.4-7.6 7.6zM9.6 4l2.4 2.4"/></svg>`;
+function boutonProposer(f, k, l) {
+  return ADMIN ? "" : `<button type="button" class="proposer" data-proposer="${cle(f)}" data-champ="${k}" title="Proposer une correction : ${l}">${ICONE_CRAYON}<span class="sr">Proposer une correction : ${l}</span></button>`;
+}
+
 function carte(f) {
   const id = cle(f);
   const nom = [f.prenoms, f.nom].filter(Boolean).join(" ") || "Nom illisible";
-  const lignes = CHAMPS.filter(([k]) => !["nom", "prenoms"].includes(k))
-    .map(([k, l]) => `<div class="ligne-fiche${f.incertain.includes(k) ? " est-incertain" : ""}"><dt>${l}</dt><dd>${valeur(f, k)}${marque(f, k)}</dd></div>`).join("");
-  return `<article class="fiche" aria-labelledby="t-${id}">
+  const lignes = CHAMPS.map(([k, l]) => `<div class="ligne-fiche${f.incertain.includes(k) ? " est-incertain" : ""}"><dt>${l}</dt><dd><span class="valeur">${valeur(f, k)}${marque(f, k)}${provenance(f, k)}</span>${boutonProposer(f, k, l)}</dd></div>`).join("");
+  const v = f.validation;
+  const humain = v.statut === "a_verifier" ? `<p class="qui">Lue par l’IA, pas encore relue par un humain.</p>`
+    : `<p class="qui">${v.statut === "corrige" ? "Corrigée" : "Validée"} par ${esc(v.par || "un relecteur")}${v.le ? ` le ${dateLisible(v.le)}` : ""}.</p>`;
+  return `<article class="fiche${choisie === id ? " choisie" : ""}" data-fiche="${id}" aria-labelledby="t-${id}">
     <div class="fiche-tete">
       <h3 id="t-${id}">${esc(nom)}${f.incertain.some((k) => k === "nom" || k === "prenoms") ? ` ${DOUTE}` : ""}</h3>
       ${badge(f)}
     </div>
     <p class="source">Page ${f.source.vue} du registre (vue ${vueTxt(f.source.vue)}), ligne ${f.source.ligne ?? "sans numéro"}</p>
+    ${humain}
     <dl>${lignes}</dl>
     <details class="brut"><summary>Transcription complète de la ligne</summary><p>${abreger(f.transcription_brute)}</p></details>
     <div class="actions">
-      <button type="button" class="bouton" data-voir="${id}">Voir sur le registre</button>
+      <button type="button" class="bouton" data-voir="${id}" aria-pressed="${choisie === id}">Voir sur le registre</button>
       ${ADMIN ? `<button type="button" class="lien-bouton" data-corriger="${id}">Corriger ou valider</button>` : ""}
       ${ADMIN && corrections[id] ? `<button type="button" class="lien-bouton" data-annuler="${id}">Annuler ma correction</button>` : ""}
     </div>
   </article>`;
 }
 
+function celluleRegistre(f, k) {
+  if (k === "ligne") return `<td class="num">${f.source.ligne ?? ""}</td>`;
+  if (k === "vue") return `<td class="num">${f.source.vue}</td>`;
+  if (k === "statut") return `<td>${badge(f)}</td>`;
+  const v = k === "date_deces" ? dateCellule(f) : f[k] == null ? "" : k === "etat_civil" ? ETAT_CIVIL[f[k]] || esc(f[k]) : abreger(f[k]);
+  return `<td${f.incertain.includes(k) ? ' class="est-incertain"' : ""}>${v}${f.incertain.includes(k) ? DOUTE_COURT : ""}</td>`;
+}
 function tableau(lot, entete) {
-  const lignes = lot.map((f) => `<tr>
-      <td class="num">${f.source.vue}</td><td class="num">${f.source.ligne ?? ""}</td>
-      ${CHAMPS.map(([k]) => `<td${f.incertain.includes(k) ? ' class="est-incertain"' : ""}>${k === "date_deces" ? dateCellule(f) : f[k] == null ? "" : k === "etat_civil" ? ETAT_CIVIL[f[k]] || esc(f[k]) : abreger(f[k])}${f.incertain.includes(k) ? DOUTE_COURT : ""}</td>`).join("")}
-      <td>${badge(f)}</td>
-      <td><button type="button" class="lien-bouton" data-voir="${cle(f)}">Image<span class="sr"> de la vue ${f.source.vue}</span></button>${ADMIN ? `<button type="button" class="lien-bouton" data-corriger="${cle(f)}">Corriger<span class="sr"> la ligne ${f.source.ligne ?? ""} de la vue ${f.source.vue}</span></button>` : ""}</td>
+  const lignes = lot.map((f) => `<tr data-ligne-registre="${cle(f)}"${choisie === cle(f) ? ' class="choisie"' : ""}>
+      ${COLONNES_REGISTRE.map(([k]) => celluleRegistre(f, k)).join("")}
+      <td><button type="button" class="lien-bouton" data-voir="${cle(f)}" aria-pressed="${choisie === cle(f)}">Voir<span class="sr"> la ligne ${f.source.ligne ?? ""} de la page ${f.source.vue} sur le registre</span></button>${ADMIN ? `<button type="button" class="lien-bouton" data-corriger="${cle(f)}">Corriger<span class="sr"> la ligne ${f.source.ligne ?? ""} de la page ${f.source.vue}</span></button>` : ""}</td>
     </tr>`).join("");
   if (!entete) return lignes;
-  return `<div class="tableau-defile" tabindex="0" role="region" aria-label="Fiches en tableau, défilement horizontal">
-    <table><caption class="sr">Fiches du registre ; une icône signale une lecture incertaine ; les en-têtes trient les colonnes</caption>
-    <thead><tr>${[["vue", "Page"], ["ligne", "Ligne"], ...CHAMPS, ["statut", "Statut"]].map(([k, l]) => {
-      const s = tri.col === k ? ` aria-sort="${tri.sens > 0 ? "ascending" : "descending"}"` : "";
+  return `<div class="tableau-defile" tabindex="0" role="region" aria-label="Fiches en tableau, dans l’ordre des colonnes du registre">
+    <table><caption class="sr">Fiches dans l’ordre des colonnes du registre ; une icône signale une lecture incertaine ; les en-têtes trient les colonnes ; cliquer une ligne la montre sur le registre</caption>
+    <thead><tr>${COLONNES_REGISTRE.map(([k, l]) => {
+      const s = tri.col === k || (tri.col === "date" && k === "date_deces") ? ` aria-sort="${tri.sens > 0 ? "ascending" : "descending"}"` : "";
       return `<th scope="col"${s}><button type="button" class="tri" data-tri="${k}">${l}<svg viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 4l3-3 3 3M5 1v8"/></svg><span class="sr">, trier</span></button></th>`;
     }).join("")}<th scope="col">Registre</th></tr></thead>
     <tbody>${lignes}</tbody></table></div>`;
+}
+
+// --- retour à la source : la zone exacte du registre, à côté de la liste (en grand sur petit écran) ---
+// extrait d'une image : x0..x1 et y0..y1 en % de la largeur et de la hauteur.
+// RATIO (hauteur / largeur moyenne des doubles pages) réserve la place ; la vraie proportion est posée au chargement.
+const RATIO = 0.775;
+function caler(img, larg, haut) { img.parentNode.style.aspectRatio = `${larg * img.naturalWidth} / ${haut * img.naturalHeight}`; }
+function extrait(f, x0, x1, y0, y1, alt, avecBande = true) {
+  const larg = x1 - x0, haut = y1 - y0;
+  const bande = avecBande && f.y_haut != null ? `<span class="extrait-bande" style="top:${(((f.y_haut - y0) / haut) * 100).toFixed(2)}%;height:${(((f.y_bas - f.y_haut) / haut) * 100).toFixed(2)}%"></span>` : "";
+  return `<span class="extrait" style="aspect-ratio:${larg} / ${(haut * RATIO).toFixed(2)}">
+    <img src="images/15Q375_${vueTxt(f.source.vue)}.jpg" alt="${esc(alt)}" decoding="async" onload="caler(this, ${larg}, ${haut})"
+      style="width:${((100 / larg) * 100).toFixed(2)}%;left:${((-x0 / larg) * 100).toFixed(2)}%;top:${((-y0 / haut) * 100).toFixed(2)}%">${bande}</span>`;
+}
+function montrerSource(id) {
+  const panneau = $("#source");
+  const f = id && resultats.find((x) => cle(x) === id);
+  choisie = f ? id : null;
+  document.querySelectorAll(".choisie").forEach((e) => e.classList.remove("choisie"));
+  document.querySelectorAll("[data-voir][aria-pressed]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.voir === choisie)));
+  if (!panneau) return;
+  if (!f) { panneau.hidden = true; document.body.classList.remove("avec-source"); return; }
+  document.querySelector(`[data-fiche="${id}"], [data-ligne-registre="${id}"]`)?.classList.add("choisie");
+  const y0 = Math.max(0, (f.y_haut ?? 13) - 5), y1 = Math.min(100, (f.y_bas ?? 97) + 5);
+  const nom = [f.prenoms, f.nom].filter(Boolean).join(" ") || "nom illisible";
+  $("#source-titre").textContent = `${nom} sur le registre`;
+  $("#source-corps").innerHTML = `<p class="source">Page ${f.source.vue} du registre (vue ${vueTxt(f.source.vue)}), ligne ${f.source.ligne ?? "sans numéro"}. La bande marque la ligne.</p>
+    <figure class="source-extrait">${extrait(f, 0, 50, y0, y1, `Page de gauche du registre, ligne de ${nom}`)}
+      <figcaption>Page de gauche : numéro, nom, prénoms, profession, domicile, âge, date du décès.</figcaption></figure>
+    <figure class="source-extrait">${extrait(f, 50, 100, y0, y1, `Page de droite du registre, suite de la ligne de ${nom}`)}
+      <figcaption>Page de droite : situation, déclarations, héritiers.</figcaption></figure>
+    <p><button type="button" class="bouton" data-agrandir="${id}">Ouvrir la page entière</button></p>`;
+  panneau.hidden = false;
+  document.body.classList.add("avec-source");
+  $("#source-annonce").textContent = `Ligne ${f.source.ligne ?? ""} de ${nom} affichée à côté de la liste.`;
 }
 
 // --- visionneuse zoomable : ouvre la vue, zoome sur la ligne et la surligne ---
@@ -348,13 +449,33 @@ function brancher() {
     const p = new URLSearchParams(new FormData(form));
     [...p.keys()].forEach((k) => !p.get(k) && p.delete(k));
     if (vue === "registre") p.set("vue", "registre");
-    const commune = new URLSearchParams(location.search).get("commune");
-    if (commune) p.set("commune", commune);
+    const avant = new URLSearchParams(location.search);
+    if (!$("#commune") && avant.get("commune")) p.set("commune", avant.get("commune"));
+    if (avant.get("tri")) p.set("tri", avant.get("tri"));
+    // la commune tapée est rapprochée de la commune officielle, comme dans la liste et sur la carte
+    if (p.get("commune")) p.set("commune", resoudreCommune(p.get("commune"))?.nom || p.get("commune").trim());
     history.pushState(null, "", "?" + p);
     chercher();
     $("#resultats").focus();
   });
   window.addEventListener("popstate", chercher);
+  $("#tri")?.addEventListener("change", (e) => {
+    const p = new URLSearchParams(location.search);
+    e.target.value ? p.set("tri", e.target.value) : p.delete("tri");
+    history.replaceState(null, "", "?" + p);
+    chercher();
+  });
+  $("#source")?.addEventListener("click", (e) => {
+    const g = e.target.closest("[data-agrandir]");
+    if (g) ouvrirVue(resultats.find((f) => cle(f) === g.dataset.agrandir), g);
+    if (e.target.closest("#source-fermer")) { const id = choisie; montrerSource(null); document.querySelector(`[data-voir="${id}"]`)?.focus(); }
+  });
+  large.addEventListener("change", () => { if (!large.matches) montrerSource(null); });
+  $("#taille")?.addEventListener("click", () => taille(!document.documentElement.classList.contains("gros")));
+  $("#prop-form")?.addEventListener("submit", envoyerProposition);
+  $("#prop-annuler")?.addEventListener("click", () => $("#proposition").close());
+  $("#proposition")?.addEventListener("close", () => propEnCours?.depuis?.focus());
+  $("#lire-alphabet")?.addEventListener("click", alphabet);
   document.querySelectorAll(".onglet").forEach((b) => b.addEventListener("click", () => {
     const p = new URLSearchParams(location.search);
     b.dataset.vue === "registre" ? p.set("vue", "registre") : p.delete("vue");
@@ -372,7 +493,7 @@ function brancher() {
     const b = e.target.closest("[data-retirer]");
     if (!b) return;
     const p = new URLSearchParams(location.search);
-    (b.dataset.retirer === "tout" ? Object.keys(LIBELLES) : [b.dataset.retirer]).forEach((k) => p.delete(k));
+    (b.dataset.retirer === "tout" ? [...Object.keys(LIBELLES), "tri"] : [b.dataset.retirer]).forEach((k) => p.delete(k));
     relancer(p, () => (document.querySelector("#filtres .pastille") || $("#q")).focus());
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.activeElement?.classList.contains("abrev")) document.activeElement.classList.add("ferme"); });
@@ -380,16 +501,30 @@ function brancher() {
   $("#liste").addEventListener("click", (e) => {
     const inv = e.target.closest("[data-inverser]");
     if (inv) { const p = new URLSearchParams(location.search), de = p.get("de"); p.set("de", p.get("a")); p.set("a", de); return relancer(p, () => $("#resultats").focus()); }
-    const prop = e.target.closest("[data-proposer]");
-    if (prop) { const p = new URLSearchParams(location.search); p.set("q", prop.dataset.proposer); return relancer(p, () => $("#resultats").focus()); }
+    const sugg = e.target.closest("[data-suggerer]");
+    if (sugg) { const p = new URLSearchParams(location.search); p.set("q", sugg.dataset.suggerer); return relancer(p, () => $("#resultats").focus()); }
     const t = e.target.closest("[data-tri]");
     if (t) {
-      tri = { col: t.dataset.tri, sens: tri.col === t.dataset.tri ? -tri.sens : 1 };
+      const col = t.dataset.tri === "date_deces" ? "date" : t.dataset.tri;
+      const p = new URLSearchParams(location.search);
+      p.set("tri", (tri.col === col && tri.sens > 0 ? "-" : "") + col);
+      if (!TRIS[p.get("tri")]) TRIS[p.get("tri")] = TRIS[col] || col; // colonne sans tri nommé : on l'accepte quand même
+      history.replaceState(null, "", "?" + p);
       chercher();
-      return $(`[data-tri="${tri.col}"]`).focus();
+      return $(`[data-tri="${t.dataset.tri}"]`).focus();
     }
-    const voir = e.target.closest("[data-voir]");
-    if (voir) return ouvrirVue(resultats.find((f) => cle(f) === voir.dataset.voir), voir);
+    const prop = e.target.closest("[data-proposer]");
+    if (prop) return ouvrirProposition(prop.dataset.proposer, prop.dataset.champ, prop);
+    const voir = e.target.closest("[data-voir]") || (!e.target.closest("button, a, summary") && e.target.closest("tr[data-ligne-registre]"));
+    if (voir) {
+      const id = voir.dataset.voir || voir.dataset.ligneRegistre;
+      if (large.matches && $("#source")) {
+        montrerSource(id);
+        if (e.detail === 0) $("#source-titre").focus(); // au clavier, on suit l'extrait ; à la souris, on reste dans la liste
+        return;
+      }
+      return ouvrirVue(resultats.find((f) => cle(f) === id), voir.dataset.voir ? voir : voir.querySelector("[data-voir]"));
+    }
     const corr = e.target.closest("[data-corriger]");
     if (corr) return ouvrirEdition(corr.dataset.corriger, corr);
     const annul = e.target.closest("[data-annuler]");
@@ -559,11 +694,11 @@ function brancherEdition() {
 }
 
 function exporter() {
-  const cols = ["vue", "ligne", ...CHAMPS.map(([k]) => k), "statut", "incertain"];
+  const cols = ["vue", "ligne", ...CHAMPS.map(([k]) => k), "commune", "statut", "incertain"];
   const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const rows = resultats.map((f) => [f.source.vue, f.source.ligne, ...CHAMPS.map(([k]) => f[k]), f.validation.statut, f.incertain.join(" ")].map(cell).join(";"));
+  const rows = resultats.map((f) => [f.source.vue, f.source.ligne, ...CHAMPS.map(([k]) => f[k]), communeDe(f), f.validation.statut, f.incertain.join(" ")].map(cell).join(";"));
   const p = new URLSearchParams(location.search);
-  const sujet = norm([p.get("q"), p.get("commune"), p.get("de"), p.get("a")].filter(Boolean).join(" ")).replace(/ /g, "-") || "toutes";
+  const sujet = norm([p.get("q"), p.get("commune"), p.get("metier"), p.get("de"), p.get("a")].filter(Boolean).join(" ")).replace(/ /g, "-") || "toutes";
   const nom = `original-${sujet}-${new Date().toISOString().slice(0, 10)}.csv`;
   telecharger(new Blob(["\ufeff" + [cols.join(";"), ...rows].join("\r\n")], { type: "text/csv" }), nom);
   dire(`${pluriel(rows.length, "fiche")} exportée${rows.length > 1 ? "s" : ""} dans ${nom}.`);
@@ -578,7 +713,13 @@ function telecharger(blob, nom) {
 (window.FICHES ? Promise.resolve(window.FICHES) : fetch("data/index.json").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }))
   .then(async (data) => {
     if (ADMIN) Object.assign(corrections, await STOCKAGE.charger().catch(() => ({})));
-    fiches = data.map((f, i) => ({ ...f, _i: i, _nom: norm(f.nom).split(" "), _mots: norm([f.nom, f.prenoms, f.domicile].join(" ")).split(" ").filter(Boolean) }));
+    preparerGeo(window.GEO || await fetch("data/geo.json").then((r) => r.json()).catch(() => null));
+    fiches = data.map((f, i) => {
+      const mots = norm([f.nom, f.prenoms, f.domicile].join(" ")).split(" ").filter(Boolean);
+      return { ...f, _i: i, _nom: norm(f.nom).split(" "), _mots: mots, _phon: mots.map(phon) };
+    });
+    taille(localStorage.getItem("original-taille") === "gros");
+    suggestions();
     brancher();
     if (!ADMIN) vitrine();
     chercher();
@@ -650,20 +791,15 @@ function vitrine() {
     <thead><tr><th scope="col">Année</th>${MOIS.map((m) => `<th scope="col">${m}</th>`).join("")}<th scope="col">Total</th></tr></thead>
     <tbody>${annees.map((y) => `<tr><th scope="row">${y}</th>${MOIS.map((_, i) => `<td>${nb(`${y}-${String(i + 1).padStart(2, "0")}`)}</td>`).join("")}<td>${parAn[y] || 0}</td></tr>`).join("")}</tbody></table></div>`;
 
-  // communes : premier lieu du domicile (« Seloncourt né à … » -> Seloncourt)
-  // regroupées comme le filtre (accents et casse ignorés), affichées sous leur graphie la plus fréquente
+  // communes : rapprochées de la commune officielle (même règle que le filtre), en liste et sur la carte
   const parCommune = {};
-  fiches.forEach((f) => {
-    const c = communeDe(f), k = norm(c);
-    if (!k) return;
-    const e = (parCommune[k] ??= { n: 0, graphies: {} });
-    e.n++; e.graphies[c] = (e.graphies[c] || 0) + 1;
-  });
-  const top = Object.values(parCommune).sort((a, b) => b.n - a.n).slice(0, 10)
-    .map((e) => [Object.entries(e.graphies).sort((a, b) => b[1] - a[1])[0][0], e.n]);
+  fiches.forEach((f) => { const c = communeDe(f); if (c) parCommune[c] = (parCommune[c] || 0) + 1; });
+  const classees = Object.entries(parCommune).sort((x, y) => y[1] - x[1]);
+  const top = classees.slice(0, 10);
   $("#communes-liste").innerHTML = top.map(([c, n]) => `<li><button type="button" class="commune" data-commune="${esc(c)}" style="--w:${(n / top[0][1]).toFixed(3)}">
     <span class="commune-nom">${esc(c)}</span><span class="commune-n">${n} fiches</span><span class="commune-barre" aria-hidden="true"></span></button></li>`).join("");
-  $("#communes-liste").addEventListener("click", (e) => { const b = e.target.closest("[data-commune]"); if (b) aller({ commune: b.dataset.commune }); });
+  document.querySelectorAll("#communes-liste, #carte").forEach((el) => el.addEventListener("click", (e) => { const b = e.target.closest("[data-commune]"); if (b) aller({ commune: b.dataset.commune }); }));
+  dessinerCarte(classees);
 
   // les barres poussent quand elles entrent à l'écran
   const io = new IntersectionObserver((es) => es.forEach((x) => { if (x.isIntersecting) { x.target.classList.add("vu"); io.unobserve(x.target); } }), { threshold: 0.25 });
@@ -689,4 +825,116 @@ function vitrine() {
   };
   if (reduit) figer(true);
   pause.addEventListener("click", () => figer(pause.getAttribute("aria-pressed") !== "true"));
+}
+
+// --- carte des domiciles : contours des communes de Pays de Montbéliard Agglomération, un disque par commune (surface = nombre de fiches) ---
+function dessinerCarte(classees) {
+  const geo = window.GEO, zone = $("#carte");
+  if (!geo || !zone) return;
+  const [bx, by, bw, bh] = geo.boite;
+  const dedans = [], dehors = [];
+  for (const [nom, n] of classees) {
+    const c = resoudreCommune(nom);
+    if (c && c.x >= bx && c.x <= bx + bw && c.y >= by && c.y <= by + bh) dedans.push([c, n]); else dehors.push([nom, n]);
+  }
+  const max = dedans[0]?.[1] || 1, r = (n) => 2.5 + 15 * Math.sqrt(n / max);
+  const places = dedans.reduce((t, [, n]) => t + n, 0);
+  // noms des plus grosses communes, au-dessus de leur disque, sans chevauchement entre eux
+  const etiquettes = [], boites = [];
+  for (const [c, n] of dedans.slice(0, 12)) {
+    const y = c.y - r(n) - 3, l = c.nom.length * 2.6, b = [c.x - l, y - 9, c.x + l, y + 2];
+    if (boites.some((o) => b[0] < o[2] && o[0] < b[2] && b[1] < o[3] && o[1] < b[3])) continue;
+    boites.push(b); etiquettes.push([c, y]);
+    if (etiquettes.length === 6) break;
+  }
+  zone.innerHTML = `<svg class="carte-svg" viewBox="${bx} ${by} ${bw} ${bh}" role="group" aria-labelledby="carte-titre">
+    <title id="carte-titre">Carte des domiciles des défunts dans le Pays de Montbéliard : ${places} fiches sur ${dedans.length} communes</title>
+    <g class="carte-fond" aria-hidden="true">${geo.contours.map((c) => `<path d="${c.d}"/>`).join("")}</g>
+    <g class="carte-points">${dedans.slice().reverse().map(([c, n]) => `<a href="?commune=${encodeURIComponent(c.nom)}" class="carte-point" data-commune="${esc(c.nom)}" aria-label="${esc(c.nom)} : ${n} fiche${n > 1 ? "s" : ""}">
+      <circle cx="${c.x}" cy="${c.y}" r="${r(n).toFixed(1)}"><title>${esc(c.nom)} : ${n} fiche${n > 1 ? "s" : ""}</title></circle></a>`).join("")}</g>
+    <g class="carte-noms" aria-hidden="true">${etiquettes.map(([c, y]) => `<text x="${c.x}" y="${y.toFixed(1)}">${esc(c.nom)}</text>`).join("")}</g>
+  </svg>`;
+  $("#carte-legende").textContent = `${places.toLocaleString("fr-FR")} fiches placées sur ${dedans.length} communes. La surface de chaque disque suit le nombre de fiches ; cliquez un disque pour voir ses fiches.`
+    + (dehors.length ? ` Hors de la carte ou non reconnus : ${dehors.slice(0, 5).map(([c, n]) => `${c} (${n})`).join(", ")}${dehors.length > 5 ? ` et ${dehors.length - 5} autres lieux` : ""}.` : "");
+  zone.addEventListener("click", (e) => { if (e.target.closest("a[data-commune]")) e.preventDefault(); });
+}
+
+// --- aide à la lecture : l'alphabet du registre, chaque lettre prise dans un vrai nom (chargé à la demande) ---
+function alphabet() {
+  const zone = $("#alphabet"), vus = new Set(), lettres = [];
+  for (const f of fiches) {
+    const l = norm(f.nom).charAt(0).toUpperCase();
+    // les premières lignes d'une page, où la position estimée de la ligne est la plus sûre
+    if (!/[A-Z]/.test(l) || vus.has(l) || f.incertain.includes("nom") || f.y_haut == null || !(f.source.ligne <= 3)) continue;
+    vus.add(l); lettres.push([l, f]);
+  }
+  lettres.sort((x, y) => x[0].localeCompare(y[0]));
+  zone.innerHTML = lettres.map(([l, f]) => `<li class="lettre"><span class="lettre-majuscule" aria-hidden="true">${l}</span>
+    ${extrait(f, 4.5, 17, f.y_haut - 1, f.y_bas + 1, `Le nom ${f.nom} écrit à la main, qui commence par la lettre ${l}`, false)}
+    <span class="lettre-nom">${esc(f.nom)}, page ${f.source.vue}</span></li>`).join("");
+  zone.hidden = false;
+  $("#lire-alphabet").hidden = true;
+  zone.tabIndex = -1;
+  zone.focus();
+}
+
+// --- gros caractères : agrandit tout le texte du site, retenu d'une visite à l'autre ---
+function taille(gros) {
+  document.documentElement.classList.toggle("gros", gros);
+  localStorage.setItem("original-taille", gros ? "gros" : "");
+  const b = $("#taille");
+  if (b) b.setAttribute("aria-pressed", String(gros));
+}
+
+// --- suggestions des champs nom, commune et métier, tirées des fiches ---
+function suggestions() {
+  const compter = (valeurs) => { const n = {}; valeurs.forEach((v) => v && (n[v] = (n[v] || 0) + 1)); return Object.entries(n).sort((x, y) => y[1] - x[1]); };
+  const remplir = (id, liste) => { const d = $(id); if (d) d.innerHTML = liste.map((v) => `<option value="${esc(v)}"></option>`).join(""); };
+  remplir("#liste-noms", compter(fiches.map((f) => f.nom)).slice(0, 600).map(([v]) => v));
+  remplir("#liste-communes", compter(fiches.map(communeDe)).slice(0, 200).map(([v]) => v));
+  // métiers regroupés sans accents ni majuscules, sous leur graphie la plus fréquente
+  const parMetier = {};
+  fiches.forEach((f) => { const k = norm(f.profession); if (k.length > 2 && !/^(sans|id|idem)$/.test(k)) (parMetier[k] ??= []).push(f.profession.trim()); });
+  remplir("#liste-metiers", Object.values(parMetier).sort((x, y) => y.length - x.length).slice(0, 80).map((v) => compter(v)[0][0]));
+}
+
+// --- correction participative : une proposition par champ, ouverte en ticket GitHub, gardée ici « en attente » ---
+let propEnCours = null;
+function ouvrirProposition(id, k, depuis) {
+  const f = resultats.find((x) => cle(x) === id) || fiches.find((x) => cle(x) === id);
+  const libelle = CHAMPS.find(([c]) => c === k)[1];
+  propEnCours = { f, k, libelle, depuis };
+  const lu = f.lecture_ia && k in f.lecture_ia ? f.lecture_ia[k] : f[k];
+  const montre = (v) => v == null || v === "" ? "rien" : esc(k === "etat_civil" ? ETAT_CIVIL[v] || v : v);
+  const v = f.validation;
+  $("#prop-titre").textContent = `Proposer une correction : ${libelle}`;
+  $("#prop-contexte").innerHTML = `<p>${esc([f.prenoms, f.nom].filter(Boolean).join(" ") || "Nom illisible")}, page ${f.source.vue} du registre, ligne ${f.source.ligne ?? "sans numéro"}.</p>
+    <dl class="prop-lectures"><div><dt>Lu par l’IA</dt><dd>${montre(lu)}${f.incertain.includes(k) ? " (lecture incertaine)" : ""}</dd></div>
+    <div><dt>Relu par un humain</dt><dd>${v.statut === "a_verifier" ? "pas encore" : `${montre(f[k])}, ${STATUTS[v.statut].toLowerCase()} par ${esc(v.par || "un relecteur")}`}</dd></div></dl>`;
+  $("#prop-ligne").innerHTML = f.y_haut != null ? extrait(f, 0, 50, Math.max(0, f.y_haut - 2), Math.min(100, f.y_bas + 2), "La ligne sur le registre, page de gauche") : "";
+  $("#prop-valeur").value = "";
+  $("#prop-valeur").removeAttribute("aria-invalid");
+  $("#prop-erreur").hidden = true;
+  $("#proposition").showModal();
+  $("#prop-valeur").focus();
+}
+function envoyerProposition(e) {
+  e.preventDefault();
+  const { f, k, libelle, depuis } = propEnCours;
+  const valeur = $("#prop-valeur").value.trim(), err = $("#prop-erreur");
+  const msg = !valeur ? "Écrivez ce que vous lisez sur le registre." : norm(valeur) === norm(f[k]) ? "C’est déjà la valeur affichée : il n’y a rien à corriger." : "";
+  err.textContent = msg; err.hidden = !msg;
+  if (msg) { $("#prop-valeur").setAttribute("aria-invalid", "true"); $("#prop-valeur").focus(); return; }
+  const qui = $("#prop-nom").value.trim();
+  const titre = `Correction proposée : ${libelle}, page ${f.source.vue} ligne ${f.source.ligne ?? "?"}`;
+  const corps = [`Fiche : ${[f.prenoms, f.nom].filter(Boolean).join(" ")} (registre 15Q375, page ${f.source.vue}, ligne ${f.source.ligne ?? "?"}, clé ${cle(f)})`,
+    `Champ : ${libelle} (${k})`, `Lu par l’IA : ${f.lecture_ia?.[k] ?? f[k] ?? "rien"}`, `Proposition : ${valeur}`, qui ? `Proposé par : ${qui}` : ""].filter(Boolean).join("\n");
+  propositions[`${cle(f)}|${k}`] = { valeur, le: new Date().toISOString().slice(0, 10) };
+  localStorage.setItem("original-propositions", JSON.stringify(propositions));
+  window.open(`${DEPOT}/issues/new?title=${encodeURIComponent(titre)}&body=${encodeURIComponent(corps)}`, "_blank", "noopener");
+  propEnCours = null;
+  $("#proposition").close();
+  const y = scrollY; chercher(); scrollTo(0, y);
+  dire(`Merci. Votre proposition pour « ${libelle} » s’est ouverte dans GitHub : validez-la là-bas pour l’envoyer aux relecteurs. Elle reste affichée ici en attente de relecture.`);
+  (document.querySelector(`[data-proposer="${cle(f)}"][data-champ="${k}"]`) || depuis)?.focus();
 }
