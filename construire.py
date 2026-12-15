@@ -13,13 +13,26 @@ import numpy as np
 ICI = Path(__file__).resolve().parent
 PREP = ICI.parent
 LARGEUR_WEB = 2400  # assez pour lire l'écriture au zoom, ~0,5 Mo par vue
+# Position estimée des lignes (en % de la hauteur de l'image), mesurée sur les vues 002, 050, 086 et 120 :
+# la première ligne commence vers 13 %, la 21e finit vers 97 %. Une page pleine compte 21 lignes.
+MARGE_HAUT, MARGE_BAS, LIGNES_PAR_PAGE = 13.0, 97.0, 21
+
+
+def positionner(fiches_vue):
+    """Ajoute y_haut et y_bas à chaque fiche d'après son rang sur la vue.
+    shortcut: estimation par le rang, pas une vraie détection des lignes ; à remplacer si l'IA renvoie la position."""
+    pas = (MARGE_BAS - MARGE_HAUT) / max(len(fiches_vue), LIGNES_PAR_PAGE)
+    for rang, f in enumerate(fiches_vue):
+        f["y_haut"] = round(MARGE_HAUT + rang * pas, 1)
+        f["y_bas"] = round(MARGE_HAUT + (rang + 1) * pas, 1)
+    return fiches_vue
 
 
 def main():
     fiches = []
     for f in sorted((PREP / "fiches").glob("15Q375_*.json")):
         verite = PREP / "verite" / f.name
-        fiches += json.loads((verite if verite.exists() else f).read_text(encoding="utf-8"))
+        fiches += positionner(json.loads((verite if verite.exists() else f).read_text(encoding="utf-8")))
     (ICI / "data").mkdir(exist_ok=True)
     (ICI / "data" / "index.json").write_text(json.dumps(fiches, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     # même contenu en script : le site marche aussi en double-cliquant sur index.html (le navigateur bloque fetch en file://)
@@ -37,6 +50,8 @@ def main():
         cv2.imencode(".jpg", im, [cv2.IMWRITE_JPEG_QUALITY, 78])[1].tofile(str(dst))
     print("images -> images/")
 
+
+assert positionner([{}] * 21)[20]["y_bas"] == MARGE_BAS and positionner([{}])[0]["y_haut"] == MARGE_HAUT
 
 if __name__ == "__main__":
     main()

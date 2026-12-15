@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://api.fontshare.com">
 <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=sentient@300,400&display=swap">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body class="public">
 <a class="evitement" href="#q">Aller à la recherche</a>
@@ -17,6 +17,7 @@
     <p class="marque"><a href="./">Original</a></p>
     <nav aria-label="Sections">
       <ul class="nav">
+        <li><a href="#q">Rechercher</a></li>
         <li><a href="#methode">La méthode</a></li>
         <li><a href="#frise">Les décès</a></li>
         <li><a href="#communes">Les communes</a></li>
@@ -95,7 +96,7 @@
   </section>
 
   <div class="vitrine">
-    <section id="methode" class="methode conteneur" aria-labelledby="titre-methode">
+    <section id="methode" tabindex="-1" class="methode conteneur" aria-labelledby="titre-methode">
       <h2 id="titre-methode" class="titre-section">Du manuscrit à la fiche, en trois temps</h2>
       <ol class="etapes">
         <li class="etape">
@@ -116,13 +117,13 @@
       </ol>
     </section>
 
-    <section id="frise" class="frise conteneur" aria-labelledby="titre-frise">
+    <section id="frise" tabindex="-1" class="frise conteneur" aria-labelledby="titre-frise">
       <h2 id="titre-frise" class="titre-section">Les décès, mois par mois</h2>
       <p id="frise-resume" class="section-phrase">Chaque barre est un mois. Survolez-la, ou cliquez pour voir les fiches.</p>
       <div id="frise-graphe" class="frise-graphe"></div>
     </section>
 
-    <section id="communes" class="communes conteneur" aria-labelledby="titre-communes">
+    <section id="communes" tabindex="-1" class="communes conteneur" aria-labelledby="titre-communes">
       <h2 id="titre-communes" class="titre-section">Les communes les plus présentes</h2>
       <ol id="communes-liste" class="communes-liste"></ol>
     </section>
@@ -146,19 +147,21 @@
 <dialog id="visionneuse" class="visionneuse" aria-labelledby="vis-titre">
   <div class="vis-barre">
     <h2 id="vis-titre">Vue</h2>
-    <div class="vis-outils">
-      <button type="button" class="bouton" data-zoom="-1" aria-label="Dézoomer">−</button>
-      <button type="button" class="bouton" data-zoom="0">Ajuster</button>
-      <button type="button" class="bouton" data-zoom="1" aria-label="Zoomer">+</button>
-      <button type="button" class="bouton" id="vis-fermer">Fermer</button>
-    </div>
+    <button type="button" class="bouton" id="vis-fermer">Fermer</button>
   </div>
-  <p class="vis-aide">Faites glisser pour déplacer, molette ou boutons pour zoomer. La ligne se lit de la page gauche à la page droite, à la même hauteur.</p>
-  <div id="vis-cadre" class="vis-cadre" tabindex="0" aria-label="Image du registre, flèches pour déplacer">
+  <p id="vis-aide" class="vis-aide">Faites glisser pour déplacer, molette ou boutons pour zoomer.</p>
+  <div id="vis-cadre" class="vis-cadre" tabindex="0" aria-label="Image du registre : flèches pour déplacer, plus et moins pour zoomer">
   </div>
+  <div class="vis-outils" role="group" aria-label="Zoom de l’image">
+    <button type="button" class="bouton" data-zoom="-1" aria-label="Dézoomer">−</button>
+    <button type="button" class="bouton" data-zoom="0">Voir toute la page</button>
+    <button type="button" class="bouton" id="vis-ligne">Revenir à la ligne</button>
+    <button type="button" class="bouton" data-zoom="1" aria-label="Zoomer">+</button>
+  </div>
+  <p id="vis-annonce" class="sr" aria-live="polite"></p>
 </dialog>
 
-<script src="data/index.js?v=6"></script>
-<script src="app.js?v=6"></script>
+<script src="data/index.js?v=7"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

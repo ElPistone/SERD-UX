@@ -17,7 +17,39 @@ const CLE_CORR = "serdux-corrections";
 const $ = (s) => document.querySelector(s);
 const ADMIN = document.body.dataset.mode === "admin"; // la page publique ne montre ni correction ni brouillon local
 let fiches = [], resultats = [], affiches = 0, vue = "fiches";
-const corrections = ADMIN ? JSON.parse(localStorage.getItem(CLE_CORR) || "{}") : {};
+const corrections = {};
+const reduit = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const tactile = matchMedia("(pointer: coarse)").matches;
+
+// Stockage des corrections, interchangeable : localStorage aujourd'hui, Supabase plus tard.
+// Pour passer à Supabase : créer la table corrections(id text primary key, contenu jsonb),
+// remplir url et cle (clé publique « anon »), protéger l'écriture par une règle RLS, puis STOCKAGE = STOCKAGES.supabase.
+const STOCKAGES = {
+  local: {
+    async charger() { return JSON.parse(localStorage.getItem(CLE_CORR) || "{}"); },
+    async enregistrer(id, c) {
+      const tout = JSON.parse(localStorage.getItem(CLE_CORR) || "{}");
+      if (c) tout[id] = c; else delete tout[id];
+      localStorage.setItem(CLE_CORR, JSON.stringify(tout));
+    },
+  },
+  supabase: {
+    url: "", cle: "",
+    entetes() { return { apikey: this.cle, Authorization: `Bearer ${this.cle}`, "Content-Type": "application/json" }; },
+    async charger() {
+      const r = await fetch(`${this.url}/rest/v1/corrections?select=id,contenu`, { headers: this.entetes() });
+      if (!r.ok) throw new Error(r.status);
+      return Object.fromEntries((await r.json()).map((x) => [x.id, x.contenu]));
+    },
+    async enregistrer(id, c) {
+      const r = c
+        ? await fetch(`${this.url}/rest/v1/corrections`, { method: "POST", headers: { ...this.entetes(), Prefer: "resolution=merge-duplicates" }, body: JSON.stringify({ id, contenu: c }) })
+        : await fetch(`${this.url}/rest/v1/corrections?id=eq.${encodeURIComponent(id)}`, { method: "DELETE", headers: this.entetes() });
+      if (!r.ok) throw new Error(r.status);
+    },
+  },
+};
+const STOCKAGE = STOCKAGES.local;
 
 const cle = (f) => `${f.source.vue}-${f.source.ligne ?? "x" + f._i}`;
 const norm = (s) => (s ?? "").toString().normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
@@ -50,7 +82,7 @@ function motTrouve(q, mots) {
 
 function appliquer(f) {
   const c = corrections[cle(f)];
-  return c ? { ...f, ...c.valeurs, validation: c.validation } : f;
+  return c ? { ...f, ...c.valeurs, incertain: c.incertain ?? f.incertain, validation: c.validation } : f;
 }
 
 function chercher() {
@@ -138,8 +170,9 @@ function carte(f) {
     <dl>${lignes}</dl>
     <details class="brut"><summary>Transcription complète de la ligne</summary><p>${abreger(f.transcription_brute)}</p></details>
     <div class="actions">
-      <button type="button" class="bouton" data-voir="${f.source.vue}" data-ligne="${f.source.ligne ?? ""}">Voir sur le registre</button>
+      <button type="button" class="bouton" data-voir="${id}">Voir sur le registre</button>
       ${ADMIN ? `<button type="button" class="lien-bouton" data-corriger="${id}">Corriger ou valider</button>` : ""}
+      ${ADMIN && corrections[id] ? `<button type="button" class="lien-bouton" data-annuler="${id}">Annuler ma correction</button>` : ""}
     </div>
   </article>`;
 }
@@ -149,7 +182,7 @@ function tableau(lot, entete) {
       <td class="num">${vueTxt(f.source.vue)}</td><td class="num">${f.source.ligne ?? ""}</td>
       ${CHAMPS.map(([k]) => `<td${f.incertain.includes(k) ? ' class="est-incertain"' : ""}>${k === "date_deces" ? esc(f.date_deces_texte || "") : f[k] == null ? "" : k === "etat_civil" ? ETAT_CIVIL[f[k]] || esc(f[k]) : abreger(f[k])}${f.incertain.includes(k) ? '<span class="incertain-court" title="lecture incertaine">?</span><span class="sr">, lecture incertaine</span>' : ""}</td>`).join("")}
       <td>${badge(f)}</td>
-      <td><button type="button" class="lien-bouton" data-voir="${f.source.vue}" data-ligne="${f.source.ligne ?? ""}">Image<span class="sr"> de la vue ${f.source.vue}</span></button>${ADMIN ? `<button type="button" class="lien-bouton" data-corriger="${cle(f)}">Corriger<span class="sr"> la ligne ${f.source.ligne ?? ""} de la vue ${f.source.vue}</span></button>` : ""}</td>
+      <td><button type="button" class="lien-bouton" data-voir="${cle(f)}">Image<span class="sr"> de la vue ${f.source.vue}</span></button>${ADMIN ? `<button type="button" class="lien-bouton" data-corriger="${cle(f)}">Corriger<span class="sr"> la ligne ${f.source.ligne ?? ""} de la vue ${f.source.vue}</span></button>` : ""}</td>
     </tr>`).join("");
   if (!entete) return lignes;
   return `<div class="tableau-defile" tabindex="0" role="region" aria-label="Fiches en tableau, défilement horizontal">
@@ -158,30 +191,61 @@ function tableau(lot, entete) {
     <tbody>${lignes}</tbody></table></div>`;
 }
 
-// --- visionneuse zoomable ---
-const vis = { echelle: 1, x: 0, y: 0, glisse: null, retour: null };
-function ouvrirVue(v, ligne, depuis) {
-  vis.retour = depuis;
-  $("#vis-titre").textContent = `Vue ${vueTxt(v)}${ligne ? `, ligne ${ligne}` : ""}`;
-  $("#vis-cadre").innerHTML = '<img id="vis-img">';
+// --- visionneuse zoomable : ouvre la vue, zoome sur la ligne et la surligne ---
+const vis = { e: 1, x: 0, y: 0, f: null, retour: null, ptrs: new Map(), pince: null, tap: null };
+function ouvrirVue(f, depuis) {
+  vis.retour = depuis; vis.f = f;
+  const v = vueTxt(f.source.vue), l = f.source.ligne, aLigne = f.y_haut != null;
+  $("#vis-titre").textContent = `Page ${f.source.vue} du registre (vue ${v})${l ? `, ligne ${l}` : ""}`;
+  $("#vis-aide").textContent = tactile
+    ? "Pincez avec deux doigts pour zoomer, touchez deux fois pour agrandir, glissez un doigt pour déplacer."
+    : "Faites glisser pour déplacer. Molette, double-clic ou boutons pour zoomer ; au clavier, flèches pour déplacer, + et − pour zoomer.";
+  $("#vis-cadre").innerHTML = `<div id="vis-scene" class="vis-scene"><img id="vis-img" alt="Double page ${v} du registre 15Q375"><span class="vis-bande" hidden></span></div>
+    <p id="vis-charge" class="vis-charge" role="status">Chargement de l’image…</p>`;
+  $("#vis-ligne").hidden = !aLigne;
+  $("#vis-annonce").textContent = "";
   const img = $("#vis-img");
-  img.alt = `Double page ${vueTxt(v)} du registre 15Q375`;
-  img.onload = () => ajuster();
-  img.src = `images/15Q375_${vueTxt(v)}.jpg`;
+  img.onload = () => {
+    $("#vis-charge").remove();
+    $("#vis-scene").style.width = img.naturalWidth + "px";
+    if (!aLigne) return ajuster();
+    const bande = $(".vis-bande");
+    bande.style.top = f.y_haut + "%"; bande.style.height = (f.y_bas - f.y_haut) + "%"; bande.hidden = false;
+    allerLigne();
+    $("#vis-annonce").textContent = `Ligne ${l ?? ""} surlignée sur l’image.`;
+  };
+  img.onerror = () => { $("#vis-charge").textContent = "L’image n’a pas pu être chargée."; };
+  img.src = `images/15Q375_${v}.jpg`;
   $("#visionneuse").showModal();
 }
-function poser() { $("#vis-img").style.transform = `translate(${vis.x}px, ${vis.y}px) scale(${vis.echelle})`; }
+function poser() { const s = $("#vis-scene"); if (s) s.style.transform = `translate(${vis.x}px, ${vis.y}px) scale(${vis.e})`; }
 function ajuster() {
   const c = $("#vis-cadre"), i = $("#vis-img");
-  vis.echelle = Math.min(c.clientWidth / i.naturalWidth, c.clientHeight / i.naturalHeight) || 1;
-  vis.x = (c.clientWidth - i.naturalWidth * vis.echelle) / 2; vis.y = 0; poser();
+  if (!i?.naturalWidth) return;
+  vis.e = Math.min(c.clientWidth / i.naturalWidth, c.clientHeight / i.naturalHeight);
+  vis.x = (c.clientWidth - i.naturalWidth * vis.e) / 2; vis.y = (c.clientHeight - i.naturalHeight * vis.e) / 2; poser();
 }
-function zoomer(f, cx, cy) {
+// la ligne assez grande pour être lue (bande d'au moins 56 px), le début de ligne (le nom) à gauche
+function allerLigne() {
+  const c = $("#vis-cadre"), i = $("#vis-img"), f = vis.f;
+  if (!i?.naturalWidth || f.y_haut == null) return;
+  const hBande = ((f.y_bas - f.y_haut) / 100) * i.naturalHeight;
+  vis.e = Math.min(4, Math.max(c.clientWidth / i.naturalWidth, 56 / hBande));
+  const larg = i.naturalWidth * vis.e;
+  vis.x = larg <= c.clientWidth ? (c.clientWidth - larg) / 2 : 0;
+  vis.y = c.clientHeight / 2 - ((f.y_haut + f.y_bas) / 200) * i.naturalHeight * vis.e;
+  poser();
+}
+function zoomer(k, cx, cy) {
   const c = $("#vis-cadre").getBoundingClientRect();
   cx = cx ?? c.width / 2; cy = cy ?? c.height / 2;
-  const e = Math.min(4, Math.max(0.05, vis.echelle * f));
-  vis.x = cx - (cx - vis.x) * (e / vis.echelle); vis.y = cy - (cy - vis.y) * (e / vis.echelle);
-  vis.echelle = e; poser();
+  const e = Math.min(4, Math.max(0.05, vis.e * k));
+  vis.x = cx - (cx - vis.x) * (e / vis.e); vis.y = cy - (cy - vis.y) * (e / vis.e);
+  vis.e = e; poser();
+}
+function pince() {
+  const [a, b] = [...vis.ptrs.values()];
+  return { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, cx: (a[0] + b[0]) / 2, cy: (a[1] + b[1]) / 2 };
 }
 
 function brancher() {
@@ -210,9 +274,11 @@ function brancher() {
   });
   $("#liste").addEventListener("click", (e) => {
     const voir = e.target.closest("[data-voir]");
-    if (voir) return ouvrirVue(+voir.dataset.voir, voir.dataset.ligne, voir);
+    if (voir) return ouvrirVue(resultats.find((f) => cle(f) === voir.dataset.voir), voir);
     const corr = e.target.closest("[data-corriger]");
-    if (corr) ouvrirEdition(corr.dataset.corriger, corr);
+    if (corr) return ouvrirEdition(corr.dataset.corriger, corr);
+    const annul = e.target.closest("[data-annuler]");
+    if (annul) annulerCorrection(annul.dataset.annuler);
   });
   $("#export").addEventListener("click", exporter);
   $("#export-corr")?.addEventListener("click", () => {
@@ -224,10 +290,32 @@ function brancher() {
 
   const cadre = $("#vis-cadre");
   document.querySelectorAll("[data-zoom]").forEach((b) => b.addEventListener("click", () => (+b.dataset.zoom ? zoomer(+b.dataset.zoom > 0 ? 1.25 : 0.8) : ajuster())));
+  $("#vis-ligne").addEventListener("click", allerLigne);
   cadre.addEventListener("wheel", (e) => { e.preventDefault(); const r = cadre.getBoundingClientRect(); zoomer(e.deltaY < 0 ? 1.15 : 0.87, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
-  cadre.addEventListener("pointerdown", (e) => { vis.glisse = [e.clientX - vis.x, e.clientY - vis.y]; cadre.setPointerCapture(e.pointerId); });
-  cadre.addEventListener("pointermove", (e) => { if (vis.glisse) { vis.x = e.clientX - vis.glisse[0]; vis.y = e.clientY - vis.glisse[1]; poser(); } });
-  cadre.addEventListener("pointerup", () => (vis.glisse = null));
+  // un doigt ou la souris déplace, deux doigts pincent, deux appuis rapprochés zooment
+  cadre.addEventListener("pointerdown", (e) => {
+    try { cadre.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
+    vis.ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+    if (vis.ptrs.size === 2) vis.pince = pince();
+    const r = cadre.getBoundingClientRect(), t = vis.tap;
+    if (vis.ptrs.size === 1 && t && e.timeStamp - t.t < 320 && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 30) {
+      zoomer(vis.e >= 3.9 ? 0.5 : 2, e.clientX - r.left, e.clientY - r.top); vis.tap = null;
+    } else vis.tap = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+  });
+  cadre.addEventListener("pointermove", (e) => {
+    const avant = vis.ptrs.get(e.pointerId);
+    if (!avant) return;
+    vis.ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+    if (vis.ptrs.size === 2 && vis.pince) {
+      const p = pince(), r = cadre.getBoundingClientRect();
+      vis.x += p.cx - vis.pince.cx; vis.y += p.cy - vis.pince.cy;
+      zoomer(p.d / vis.pince.d, p.cx - r.left, p.cy - r.top);
+      vis.pince = p;
+    } else if (vis.ptrs.size === 1) { vis.x += e.clientX - avant[0]; vis.y += e.clientY - avant[1]; poser(); }
+  });
+  const lacher = (e) => { vis.ptrs.delete(e.pointerId); if (vis.ptrs.size < 2) vis.pince = null; };
+  cadre.addEventListener("pointerup", lacher);
+  cadre.addEventListener("pointercancel", lacher);
   cadre.addEventListener("keydown", (e) => {
     const d = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[e.key];
     if (d) { e.preventDefault(); vis.x += d[0]; vis.y += d[1]; poser(); }
@@ -235,47 +323,124 @@ function brancher() {
     if (e.key === "-") zoomer(0.8);
   });
   $("#vis-fermer").addEventListener("click", () => $("#visionneuse").close());
-  $("#visionneuse").addEventListener("close", () => vis.retour?.focus());
-  $("#edition")?.addEventListener("close", enregistrer);
+  $("#visionneuse").addEventListener("close", () => { vis.ptrs.clear(); vis.retour?.focus(); });
+
+  // menu : depuis les résultats, revenir à la vitrine et à la section demandée
+  document.querySelectorAll(".nav a").forEach((a) => a.addEventListener("click", (e) => {
+    if (a.pathname !== location.pathname) return; // lien vers l'autre page
+    e.preventDefault();
+    if (a.hash === "#q") { $("#q").focus(); $("#q").scrollIntoView({ block: "center", behavior: reduit ? "auto" : "smooth" }); return; }
+    if (location.search) { history.pushState(null, "", location.pathname + a.hash); chercher(); } else history.replaceState(null, "", a.hash);
+    const cible = $(a.hash);
+    cible.scrollIntoView({ behavior: reduit ? "auto" : "smooth" });
+    cible.focus({ preventScroll: true });
+  }));
+
+  if (ADMIN) brancherEdition();
 }
 
-// --- corrections (gardées dans le navigateur, faute de serveur) ---
+// --- corrections (espace de relecture) ---
 let enEdition = null;
+const ERREURS = {
+  age: (v) => v !== "" && !(/^\d{1,3}$/.test(v) && +v <= 120) ? "L’âge doit être un nombre entier de 0 à 120." : "",
+  date_deces: (v) => {
+    if (v === "") return "";
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+    const d = m && new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    if (!m || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) return "Écrivez une date réelle au format AAAA-MM-JJ, par exemple 1857-03-21.";
+    return +m[1] < 1800 || +m[1] > 1970 ? "L’année doit être comprise entre 1800 et 1970." : "";
+  },
+  etat_civil: (v) => v !== "" && !ETAT_CIVIL[v] ? "Choisissez l’état civil dans la liste." : "",
+  par: (v) => v.trim() ? "" : "Indiquez votre nom ou pseudonyme : il signe la relecture.",
+};
+
+function champEdition(k, l, f) {
+  const inc = f.incertain.includes(k) ? `<span class="doute-libelle"> (lecture incertaine)</span>` : "";
+  const aide = k === "date_deces" ? `<span id="aide-${k}" class="aide-champ">Format AAAA-MM-JJ, entre 1800 et 1970.</span>` : "";
+  const decrit = `${k === "date_deces" ? `aide-${k} ` : ""}err-${k}`;
+  const ctrl = k === "etat_civil"
+    ? `<select id="ed-${k}" name="${k}" aria-describedby="${decrit}"><option value="">non renseigné</option>${Object.entries(ETAT_CIVIL).map(([v, t]) => `<option value="${v}"${f[k] === v ? " selected" : ""}>${t}</option>`).join("")}</select>`
+    : `<input id="ed-${k}" name="${k}" type="text"${k === "age" ? ' inputmode="numeric"' : ""} aria-describedby="${decrit}" value="${esc(f[k] ?? "")}">`;
+  return `<div class="champ"><label for="ed-${k}">${l}${inc}</label>${aide}${ctrl}<p id="err-${k}" class="erreur" hidden></p></div>`;
+}
+
 function ouvrirEdition(id, depuis) {
-  const f = appliquer(fiches.find((x) => cle(x) === id));
-  enEdition = { id, depuis, base: fiches.find((x) => cle(x) === id) };
-  $("#ed-titre").textContent = `Corriger la fiche, vue ${vueTxt(f.source.vue)}, ligne ${f.source.ligne ?? "sans numéro"}`;
-  $("#ed-champs").innerHTML = CHAMPS.map(([k, l]) => k === "etat_civil"
-    ? `<div class="champ"><label for="ed-${k}">${l}</label><select id="ed-${k}" name="${k}"><option value="">non renseigné</option>${Object.entries(ETAT_CIVIL).map(([v, t]) => `<option value="${v}"${f[k] === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>`
-    : `<div class="champ"><label for="ed-${k}">${l}${k === "date_deces" ? " (AAAA-MM-JJ)" : ""}${f.incertain.includes(k) ? ", lecture incertaine" : ""}</label><input id="ed-${k}" name="${k}" ${k === "age" ? 'type="number" min="0" max="120"' : 'type="text"'} value="${esc(f[k] ?? "")}"></div>`).join("")
-    + `<div class="champ"><label for="ed-par">Votre nom ou pseudonyme</label><input id="ed-par" name="par" type="text" required autocomplete="nickname" value="${esc(localStorage.getItem("serdux-nom") || "")}"></div>`;
+  const base = fiches.find((x) => cle(x) === id), f = appliquer(base);
+  enEdition = { id, depuis, base, f };
+  $("#ed-titre").textContent = `Relire la fiche, page ${f.source.vue} du registre, ligne ${f.source.ligne ?? "sans numéro"}`;
+  $("#ed-champs").innerHTML = CHAMPS.map(([k, l]) => champEdition(k, l, f)).join("")
+    + `<div class="champ"><label for="ed-par">Votre nom ou pseudonyme <span aria-hidden="true">*</span></label><input id="ed-par" name="par" type="text" required aria-required="true" autocomplete="nickname" aria-describedby="err-par" value="${esc(localStorage.getItem("serdux-nom") || "")}"><p id="err-par" class="erreur" hidden></p></div>`;
   $("#edition").showModal();
 }
 
-function enregistrer() {
-  const d = $("#edition");
-  if (!enEdition) return;
-  const { id, depuis, base } = enEdition;
-  enEdition = null;
-  if (d.returnValue !== "enregistrer") return depuis.focus();
-  const fd = new FormData($("#ed-form"));
-  const par = (fd.get("par") || "").trim() || "anonyme";
-  localStorage.setItem("serdux-nom", par);
-  const valeurs = {};
-  let change = false;
-  CHAMPS.forEach(([k]) => {
-    let v = (fd.get(k) ?? "").trim();
-    v = v === "" ? null : k === "age" ? parseInt(v, 10) : v;
-    valeurs[k] = v;
-    if (v !== (base[k] ?? null)) change = true;
+// vérifie les champs demandés, affiche les messages sous chaque champ, place le focus sur le premier en erreur
+function verifier(noms) {
+  let premier = null;
+  noms.forEach((k) => {
+    const el = $(`#ed-${k}`), msg = ERREURS[k] ? ERREURS[k](el.value.trim()) : "", err = $(`#err-${k}`);
+    err.textContent = msg; err.hidden = !msg;
+    if (msg) { el.setAttribute("aria-invalid", "true"); premier ??= el; } else el.removeAttribute("aria-invalid");
   });
-  corrections[id] = { valeurs, validation: { statut: change ? "corrige" : "valide", par, le: new Date().toISOString().slice(0, 10) } };
-  localStorage.setItem(CLE_CORR, JSON.stringify(corrections));
+  premier?.focus();
+  return !premier;
+}
+
+async function sauver(id, c, message) {
+  if (c) corrections[id] = c; else delete corrections[id];
+  try { await STOCKAGE.enregistrer(id, c); } catch { $("#compte").textContent = "La correction n’a pas pu être enregistrée."; return; }
   const y = scrollY;
   chercher();
   scrollTo(0, y);
-  $("#compte").textContent = `Fiche ${change ? "corrigée" : "validée"} par ${par}. Elle est enregistrée dans ce navigateur.`;
+  $("#compte").textContent = message;
+}
+
+async function enregistrerEdition(mode) {
+  const { id, base, f, depuis } = enEdition;
+  if (!verifier(mode === "valider" ? ["par"] : [...CHAMPS.map(([k]) => k), "par"])) return;
+  const par = $("#ed-par").value.trim();
+  localStorage.setItem("serdux-nom", par);
+  const le = new Date().toISOString().slice(0, 10);
+  const valeurs = {}, changes = [];
+  CHAMPS.forEach(([k]) => {
+    let v = mode === "valider" ? f[k] ?? null : $(`#ed-${k}`).value.trim();
+    if (mode !== "valider") v = v === "" ? null : k === "age" ? parseInt(v, 10) : v;
+    valeurs[k] = v;
+    if (v !== (base[k] ?? null)) changes.push(k);
+  });
+  const corrige = mode !== "valider" && changes.length > 0;
+  // un champ relu et corrigé n'est plus incertain ; une fiche validée telle quelle non plus
+  const incertain = mode === "valider" ? [] : base.incertain.filter((k) => !changes.includes(k));
+  enEdition = null;
+  $("#edition").close();
+  await sauver(id, { valeurs, incertain, validation: { statut: corrige ? "corrige" : "valide", par, le } },
+    corrige ? `Fiche corrigée par ${par} (${changes.length} champ${changes.length > 1 ? "s" : ""}). Elle est enregistrée dans ce navigateur.`
+      : `Fiche validée telle quelle par ${par}. Elle est enregistrée dans ce navigateur.`);
+  (document.querySelector(`[data-corriger="${id}"]`) || depuis)?.focus();
+}
+
+async function annulerCorrection(id) {
+  await sauver(id, null, "Correction annulée : la fiche revient à la transcription automatique.");
   document.querySelector(`[data-corriger="${id}"]`)?.focus();
+}
+
+function brancherEdition() {
+  $("#ed-form").addEventListener("submit", (e) => { e.preventDefault(); enregistrerEdition("corriger"); });
+  $("#ed-valider").addEventListener("click", () => enregistrerEdition("valider"));
+  $("#ed-annuler").addEventListener("click", () => $("#edition").close());
+  $("#edition").addEventListener("close", () => { if (enEdition) { enEdition.depuis?.focus(); enEdition = null; } });
+  $("#import-corr").addEventListener("click", () => $("#import-fichier").click());
+  $("#import-fichier").addEventListener("change", async (e) => {
+    const fichier = e.target.files[0];
+    e.target.value = "";
+    if (!fichier) return;
+    let lues;
+    try { lues = JSON.parse(await fichier.text()); } catch { $("#compte").textContent = "Ce fichier n’est pas un fichier de corrections valide."; return; }
+    const connues = new Set(fiches.map(cle));
+    const bonnes = Object.entries(lues ?? {}).filter(([id, c]) => connues.has(id) && c?.valeurs && STATUTS[c?.validation?.statut]);
+    for (const [id, c] of bonnes) { corrections[id] = c; await STOCKAGE.enregistrer(id, c); }
+    chercher();
+    $("#compte").textContent = `${bonnes.length} correction${bonnes.length > 1 ? "s" : ""} importée${bonnes.length > 1 ? "s" : ""}${Object.keys(lues ?? {}).length > bonnes.length ? ", les autres entrées du fichier ont été ignorées" : ""}.`;
+  });
 }
 
 function exporter() {
@@ -292,7 +457,8 @@ function telecharger(blob, nom) {
 }
 
 (window.FICHES ? Promise.resolve(window.FICHES) : fetch("data/index.json").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }))
-  .then((data) => {
+  .then(async (data) => {
+    if (ADMIN) Object.assign(corrections, await STOCKAGE.charger().catch(() => ({})));
     fiches = data.map((f, i) => ({ ...f, _i: i, _mots: norm([f.nom, f.prenoms, f.domicile].join(" ")).split(" ").filter(Boolean) }));
     brancher();
     if (!ADMIN) vitrine();
@@ -304,7 +470,6 @@ function telecharger(blob, nom) {
   });
 
 // --- vitrine de la page publique (chiffres tirés des fiches, rien d'inventé) ---
-const reduit = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function aller(params) {
   history.pushState(null, "", "?" + new URLSearchParams(params));

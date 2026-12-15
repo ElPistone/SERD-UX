@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://api.fontshare.com">
 <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=sentient@300,400&display=swap">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600&display=swap">
-<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body data-mode="admin">
 <a class="evitement" href="#resultats">Aller aux résultats</a>
@@ -24,6 +24,7 @@
   <form id="recherche" class="recherche" role="search" action="./" method="get">
     <h1>Relire et valider les fiches</h1>
     <p class="aide">Nom, prénom ou commune. L’orthographe du registre varie : la recherche accepte les graphies proches.</p>
+    <p class="alerte">Vos corrections ne sont gardées que dans ce navigateur. Téléchargez-les avec « Télécharger mes corrections » et envoyez le fichier à l’équipe, sinon elles seront perdues si vous videz le navigateur ou changez d’appareil.</p>
     <div class="champs">
       <div class="champ champ-q">
         <label for="q">Nom, prénom ou commune</label>
@@ -61,6 +62,8 @@
         </div>
         <button type="button" id="export" class="lien-bouton">Exporter en CSV</button>
         <button type="button" id="export-corr" class="lien-bouton">Télécharger mes corrections</button>
+        <button type="button" id="import-corr" class="lien-bouton">Importer des corrections</button>
+        <input type="file" id="import-fichier" accept="application/json,.json" hidden>
       </div>
     </div>
     <div id="liste" class="liste">
@@ -79,31 +82,34 @@
 <dialog id="visionneuse" class="visionneuse" aria-labelledby="vis-titre">
   <div class="vis-barre">
     <h2 id="vis-titre">Vue</h2>
-    <div class="vis-outils">
-      <button type="button" class="bouton" data-zoom="-1" aria-label="Dézoomer">−</button>
-      <button type="button" class="bouton" data-zoom="0">Ajuster</button>
-      <button type="button" class="bouton" data-zoom="1" aria-label="Zoomer">+</button>
-      <button type="button" class="bouton" id="vis-fermer">Fermer</button>
-    </div>
+    <button type="button" class="bouton" id="vis-fermer">Fermer</button>
   </div>
-  <p class="vis-aide">Faites glisser pour déplacer, molette ou boutons pour zoomer. La ligne se lit de la page gauche à la page droite, à la même hauteur.</p>
-  <div id="vis-cadre" class="vis-cadre" tabindex="0" aria-label="Image du registre, flèches pour déplacer">
+  <p id="vis-aide" class="vis-aide">Faites glisser pour déplacer, molette ou boutons pour zoomer.</p>
+  <div id="vis-cadre" class="vis-cadre" tabindex="0" aria-label="Image du registre : flèches pour déplacer, plus et moins pour zoomer">
   </div>
+  <div class="vis-outils" role="group" aria-label="Zoom de l’image">
+    <button type="button" class="bouton" data-zoom="-1" aria-label="Dézoomer">−</button>
+    <button type="button" class="bouton" data-zoom="0">Voir toute la page</button>
+    <button type="button" class="bouton" id="vis-ligne">Revenir à la ligne</button>
+    <button type="button" class="bouton" data-zoom="1" aria-label="Zoomer">+</button>
+  </div>
+  <p id="vis-annonce" class="sr" aria-live="polite"></p>
 </dialog>
 
 <dialog id="edition" class="edition" aria-labelledby="ed-titre">
-  <form id="ed-form" method="dialog">
+  <form id="ed-form" novalidate>
     <h2 id="ed-titre">Corriger la fiche</h2>
-    <p class="aide">Les corrections sont gardées dans ce navigateur. Téléchargez-les ensuite (bouton près des résultats) et envoyez le fichier à l’équipe pour qu’elles entrent dans les données.</p>
+    <p class="aide">Comparez chaque champ avec l’image. Les champs marqués d’une étoile sont obligatoires.</p>
     <div id="ed-champs" class="ed-champs"></div>
     <div class="ed-actions">
-      <button type="submit" class="bouton" value="annuler" formnovalidate>Annuler</button>
-      <button type="submit" class="bouton bouton-plein" value="enregistrer">Enregistrer la correction</button>
+      <button type="button" class="lien-bouton" id="ed-annuler">Annuler</button>
+      <button type="button" class="bouton" id="ed-valider">Valider tel quel</button>
+      <button type="submit" class="bouton bouton-plein">Enregistrer la correction</button>
     </div>
   </form>
 </dialog>
 
-<script src="data/index.js?v=6"></script>
-<script src="app.js?v=6"></script>
+<script src="data/index.js?v=7"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>
