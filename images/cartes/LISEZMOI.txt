@@ -1,0 +1,3 @@
+Cartes postales anciennes des communes, affichées dans le panneau de la commune.
+Un fichier par commune, nommé sans accents ni espaces : montbeliard.jpg, vieux-charmont.jpg, audincourt.jpg...
+Utiliser des images libres de droits (domaine public) et noter leur source.
