@@ -1,7 +1,6 @@
 "use strict";
-// Original : recherche dans les fiches (data/index.json), visionneuse, corrections locales.
+// Plume : recherche dans les fiches (data/index.json), visionneuse, corrections locales, onglets.
 
-const PAGE = 50;
 const CHAMPS = [
   ["nom", "Nom"], ["prenoms", "Prénoms"], ["age", "Âge"], ["profession", "Profession"],
   ["etat_civil", "État civil"], ["domicile", "Domicile"], ["date_deces", "Date de décès"],
@@ -10,7 +9,7 @@ const CHAMPS = [
 // colonnes du tableau dans l'ordre de la double page du registre
 const COLONNES_REGISTRE = [["ligne", "N°"], ["nom", "Nom"], ["prenoms", "Prénoms"], ["profession", "Profession"], ["domicile", "Domicile"], ["age", "Âge"],
   ["date_deces", "Date du décès"], ["etat_civil", "Situation"], ["heritiers", "Héritiers"], ["vue", "Page"], ["statut", "Statut"]];
-const TRIS = { "": "Pertinence", nom: "Nom, de A à Z", date: "Date du décès, la plus ancienne d’abord", "-date": "Date du décès, la plus récente d’abord", age: "Âge, le plus jeune d’abord", "-age": "Âge, le plus âgé d’abord", commune: "Commune, de A à Z", vue: "Ordre du registre" };
+const TRIS = { "": "Pertinence", nom: "Nom, de A à Z", "-nom": "Nom, de Z à A", date: "Date du décès, la plus ancienne d’abord", "-date": "Date du décès, la plus récente d’abord", age: "Âge, le plus jeune d’abord", "-age": "Âge, le plus âgé d’abord", commune: "Commune, de A à Z", vue: "Ordre du registre" };
 const DEPOT = "https://github.com/ElPistone/SERD-UX";
 const ETAT_CIVIL = { celibataire: "célibataire", marie: "marié(e)", veuf: "veuf", veuve: "veuve" };
 const STATUTS = { a_verifier: "À vérifier", valide: "Validée", corrige: "Corrigée" };
@@ -21,7 +20,9 @@ const CLE_CORR = "serdux-corrections";
 
 const $ = (s) => document.querySelector(s);
 const ADMIN = document.body.dataset.mode === "admin"; // la page publique ne montre ni correction ni brouillon local
-let fiches = [], resultats = [], affiches = 0, vue = "fiches", tri = { col: null, sens: 1 }, choisie = null;
+const PAR_PAGE = [20, 40, 80];
+let parPage = PAR_PAGE.includes(+localStorage.getItem("plume-par-page")) ? +localStorage.getItem("plume-par-page") : 20, pageCourante = 1, signature = null;
+let fiches = [], resultats = [], vue = "fiches", tri = { col: null, sens: 1 }, choisie = null;
 const large = matchMedia("(min-width: 75rem)"); // assez large pour montrer le registre à côté de la liste
 const propositions = JSON.parse(localStorage.getItem("original-propositions") || "{}");
 const dire = (t) => { $("#message").textContent = t; };
@@ -133,7 +134,7 @@ const pluriel = (n, mot) => `${n.toLocaleString("fr-FR")} ${mot}${n > 1 ? "s" : 
 
 function appliquer(f) {
   const c = corrections[cle(f)];
-  return c ? { ...f, ...c.valeurs, incertain: c.incertain ?? f.incertain, validation: c.validation } : f;
+  return c ? { ...f, ...c.valeurs, incertain: c.incertain ?? f.incertain, validation: c.validation, historique: c.historique } : f;
 }
 
 // critères de filtrage, tous lus dans l'adresse de la page (seule source de vérité)
@@ -182,7 +183,11 @@ function chercher() {
   const t = TRIS[p.get("tri")] ? p.get("tri") : "";
   tri = t ? { col: t.replace(/^-/, ""), sens: t.startsWith("-") ? -1 : 1 } : { col: null, sens: 1 };
   if ($("#tri")) $("#tri").value = t;
-  vue = p.get("vue") === "registre" ? "registre" : "fiches";
+  vue = ["registre", "grille"].includes(p.get("vue")) ? p.get("vue") : "fiches";
+  const sig = [...p].filter(([k]) => k !== "vue").map(([k, v]) => `${k}=${v}`).join("&");
+  if (sig !== signature) { pageCourante = 1; signature = sig; } // nouvelle recherche : retour à la page 1
+  if ($("#par-page")) $("#par-page").value = parPage;
+  router();
   const filtre = !!(statut || commune || metier || de !== null || a !== null || c.amin !== null || c.amax !== null || c.ec || c.carnet);
   // page publique : la vitrine tant qu'on ne cherche rien, les résultats dès qu'on cherche ou filtre
   const requete = !!(q.length || filtre || p.get("tri"));
@@ -210,7 +215,6 @@ function chercher() {
   synchroniserFiltres(c, parStatut, filtre, parEc);
   if (q.length) resultats.sort((x, y) => x._score - y._score || x._i - y._i);
   if (tri.col) resultats.sort((x, y) => comparer(valeurTri(x, tri.col), valeurTri(y, tri.col), tri.sens) || x._i - y._i);
-  affiches = 0;
   $("#liste").innerHTML = "";
   const n = resultats.length;
   if (!requete) $("#compte").textContent = `${pluriel(fiches.length, "fiche")} dans le registre. Tapez un nom pour commencer, ou parcourez-les ci-dessous.`;
@@ -219,10 +223,10 @@ function chercher() {
   if (choisie && !resultats.some((f) => cle(f) === choisie)) montrerSource(null);
   if (!resultats.length) {
     $("#liste").innerHTML = aucunResultat({ q, de, a, statut, commune, metier });
-    $("#plus-zone").hidden = true;
+    $("#pagination").hidden = true;
     return;
   }
-  afficherSuite();
+  afficherPage();
 }
 
 // pourquoi rien ne correspond, et quoi faire
@@ -283,13 +287,46 @@ function comparer(x, y, sens = 1) {
   return (typeof x === "number" ? x - y : x.localeCompare(y, "fr")) * sens;
 }
 
-function afficherSuite() {
-  const lot = resultats.slice(affiches, affiches + PAGE);
-  const html = vue === "registre" ? tableau(lot, affiches === 0) : lot.map(carte).join("");
-  if (vue === "registre" && affiches > 0) $("#liste tbody").insertAdjacentHTML("beforeend", html);
-  else $("#liste").insertAdjacentHTML("beforeend", html);
-  affiches += lot.length;
-  $("#plus-zone").hidden = affiches >= resultats.length;
+// une page de résultats, dans la vue choisie (liste, tableau, grille)
+function afficherPage() {
+  const pages = Math.max(1, Math.ceil(resultats.length / parPage));
+  pageCourante = Math.min(Math.max(1, pageCourante), pages);
+  const debut = (pageCourante - 1) * parPage, lot = resultats.slice(debut, debut + parPage);
+  $("#liste").innerHTML = vue === "registre" ? tableau(lot, true) : vue === "grille" ? `<ul class="grille-fiches">${lot.map(tuile).join("")}</ul>` : lot.map(carte).join("");
+  pagination($("#pagination"), pageCourante, pages, resultats.length, debut, lot.length, "fiche");
+}
+
+// « Fiches 21 à 40 sur 380 », première, précédente, numéro de page, suivante, dernière
+function pagination(zone, page, pages, total, debut, n, mot) {
+  if (!zone) return;
+  zone.hidden = total <= n && page === 1;
+  if (zone.hidden) return;
+  const id = zone.id;
+  const b = (cible, texte, off) => `<button type="button" class="bouton page-bouton" data-aller="${cible}"${off ? " disabled" : ""}>${texte}</button>`;
+  zone.innerHTML = `<p class="pages-compte">${mot === "fiche" ? "Fiches" : "Communes"} ${(debut + 1).toLocaleString("fr-FR")} à ${(debut + n).toLocaleString("fr-FR")} sur ${total.toLocaleString("fr-FR")}</p>
+    <div class="pages">
+      ${b(1, "Première<span class=\"sr\"> page</span>", page === 1)}${b(page - 1, "Précédente", page === 1)}
+      <label class="page-saisie" for="${id}-n">Page <input id="${id}-n" type="number" inputmode="numeric" min="1" max="${pages}" value="${page}"> sur ${pages}</label>
+      ${b(page + 1, "Suivante", page === pages)}${b(pages, "Dernière<span class=\"sr\"> page</span>", page === pages)}
+    </div>`;
+}
+// branche une barre de pages : aller(n) affiche la page n
+function brancherPages(zone, aller) {
+  if (!zone) return;
+  zone.addEventListener("click", (e) => { const b = e.target.closest("[data-aller]"); if (b && !b.disabled) aller(+b.dataset.aller, b.dataset.aller); });
+  zone.addEventListener("change", (e) => { if (e.target.matches("input")) aller(+e.target.value || 1, null); });
+}
+
+// tuile de la vue grille : l'essentiel, la fiche détaillée au clic
+function tuile(f) {
+  const id = cle(f), nom = [f.prenoms, f.nom].filter(Boolean).join(" ") || "Nom illisible";
+  const infos = [f.age != null ? (f.age === 0 ? "moins d’un an" : `${f.age} ans`) : "", f.date_deces ? `décès le ${dateLisible(f.date_deces)}` : "", communeDe(f)].filter(Boolean);
+  return `<li class="tuile" data-fiche="${id}">
+    <h3><button type="button" class="tuile-nom" data-detail="${id}">${esc(nom)}</button></h3>
+    ${badge(f)}
+    <p>${esc(infos.join(", ")) || "<span class=\"vide\">détails non lus</span>"}</p>
+    <p class="source">Page ${f.source.vue}, ligne ${f.source.ligne ?? "sans numéro"}</p>
+  </li>`;
 }
 
 function abreger(t) {
@@ -343,19 +380,17 @@ function carte(f) {
   const id = cle(f);
   const nom = [f.prenoms, f.nom].filter(Boolean).join(" ") || "Nom illisible";
   const lignes = CHAMPS.map(([k, l]) => `<div class="ligne-fiche${f.incertain.includes(k) ? " est-incertain" : ""}"><dt>${l}</dt><dd><span class="valeur">${valeur(f, k)}${marque(f, k)}${provenance(f, k)}</span>${boutonProposer(f, k, l)}</dd></div>`).join("");
-  const humain = historique(f);
   return `<article class="fiche${choisie === id ? " choisie" : ""}" data-fiche="${id}" aria-labelledby="t-${id}">
     <div class="fiche-tete">
       <h3 id="t-${id}">${esc(nom)}${f.incertain.some((k) => k === "nom" || k === "prenoms") ? ` ${DOUTE}` : ""}</h3>
       ${badge(f)}
     </div>
     <p class="source">Page ${f.source.vue} du registre (vue ${vueTxt(f.source.vue)}), ligne ${f.source.ligne ?? "sans numéro"}</p>
-    ${humain}
+    ${relue(f)}
     <dl>${lignes}</dl>
-    <details class="brut"><summary>Transcription complète de la ligne</summary><p>${abreger(f.transcription_brute)}</p></details>
-    ${homonymes(f)}
     <div class="actions">
       <button type="button" class="bouton" data-voir="${id}" aria-pressed="${choisie === id}">Voir sur le registre</button>
+      <button type="button" class="bouton" data-detail="${id}">Fiche détaillée<span class="sr"> de ${esc(nom)}</span></button>
       <button type="button" class="lien-bouton" data-epingler="${id}" aria-pressed="${carnet.has(id)}">${carnet.has(id) ? "Retirer de mon carnet" : "Épingler dans mon carnet"}</button>
       ${ADMIN ? `<button type="button" class="lien-bouton" data-corriger="${id}">Corriger ou valider</button>` : ""}
       ${ADMIN && corrections[id] ? `<button type="button" class="lien-bouton" data-annuler="${id}">Annuler ma correction</button>` : ""}
@@ -370,7 +405,7 @@ function celluleRegistre(f, k) {
   const v = k === "date_deces" ? dateCellule(f) : f[k] == null ? "" : k === "etat_civil" ? ETAT_CIVIL[f[k]] || esc(f[k]) : abreger(f[k]);
   return `<td${f.incertain.includes(k) ? ' class="est-incertain"' : ""}>${v}${f.incertain.includes(k) ? DOUTE_COURT : ""}</td>`;
 }
-function tableau(lot, entete) {
+function tableau(lot, entete, triable = true) {
   const lignes = lot.map((f) => `<tr data-ligne-registre="${cle(f)}"${choisie === cle(f) ? ' class="choisie"' : ""}>
       ${COLONNES_REGISTRE.map(([k]) => celluleRegistre(f, k)).join("")}
       <td><button type="button" class="lien-bouton" data-voir="${cle(f)}" aria-pressed="${choisie === cle(f)}">Voir<span class="sr"> la ligne ${f.source.ligne ?? ""} de la page ${f.source.vue} sur le registre</span></button>${ADMIN ? `<button type="button" class="lien-bouton" data-corriger="${cle(f)}">Corriger<span class="sr"> la ligne ${f.source.ligne ?? ""} de la page ${f.source.vue}</span></button>` : ""}</td>
@@ -380,6 +415,7 @@ function tableau(lot, entete) {
     <table><caption class="sr">Fiches dans l’ordre des colonnes du registre ; une icône signale une lecture incertaine ; les en-têtes trient les colonnes ; cliquer une ligne la montre sur le registre</caption>
     <thead><tr>${COLONNES_REGISTRE.map(([k, l]) => {
       const s = tri.col === k || (tri.col === "date" && k === "date_deces") ? ` aria-sort="${tri.sens > 0 ? "ascending" : "descending"}"` : "";
+      if (!triable) return `<th scope="col">${l}</th>`;
       return `<th scope="col"${s}><button type="button" class="tri" data-tri="${k}">${l}<svg viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M2 4l3-3 3 3M5 1v8"/></svg><span class="sr">, trier</span></button></th>`;
     }).join("")}<th scope="col">Registre</th></tr></thead>
     <tbody>${lignes}</tbody></table></div>`;
@@ -509,15 +545,23 @@ function brancher() {
   $("#lire-alphabet")?.addEventListener("click", alphabet);
   document.querySelectorAll(".onglet").forEach((b) => b.addEventListener("click", () => {
     const p = new URLSearchParams(location.search);
-    b.dataset.vue === "registre" ? p.set("vue", "registre") : p.delete("vue");
+    b.dataset.vue === "fiches" ? p.delete("vue") : p.set("vue", b.dataset.vue);
     history.replaceState(null, "", "?" + p);
     chercher();
   }));
-  $("#plus").addEventListener("click", () => {
-    const avant = affiches;
-    afficherSuite();
-    const cible = vue === "registre" ? document.querySelectorAll("#liste tbody tr")[avant]?.querySelector("button") : document.querySelectorAll(".fiche")[avant]?.querySelector("h3");
-    if (cible) { cible.tabIndex = cible.tabIndex < 0 ? -1 : cible.tabIndex; cible.focus(); }
+  brancherPages($("#pagination"), (n) => {
+    pageCourante = n;
+    afficherPage();
+    $("#titre-resultats").tabIndex = -1;
+    $("#titre-resultats").focus({ preventScroll: true });
+    $("#resultats").scrollIntoView({ behavior: reduit ? "auto" : "smooth" });
+  });
+  $("#par-page")?.addEventListener("change", (e) => {
+    const premier = (pageCourante - 1) * parPage;
+    parPage = +e.target.value;
+    localStorage.setItem("plume-par-page", parPage);
+    pageCourante = Math.floor(premier / parPage) + 1; // la première fiche vue reste à l'écran
+    afficherPage();
   });
   const relancer = (p, focus) => { history.pushState(null, "", p.toString() ? "?" + p : location.pathname); chercher(); focus?.(); };
   $("#filtres").addEventListener("click", (e) => {
@@ -548,6 +592,8 @@ function brancher() {
     if (prop) return ouvrirProposition(prop.dataset.proposer, prop.dataset.champ, prop);
     const epi = e.target.closest("[data-epingler]");
     if (epi) return epingler(epi);
+    const det = e.target.closest("[data-detail]");
+    if (det) return ouvrirFiche(det.dataset.detail, det);
     const voir = e.target.closest("[data-voir]") || (!e.target.closest("button, a, summary") && e.target.closest("tr[data-ligne-registre]"));
     if (voir) {
       const id = voir.dataset.voir || voir.dataset.ligneRegistre;
@@ -609,17 +655,6 @@ function brancher() {
   $("#vis-fermer").addEventListener("click", () => $("#visionneuse").close());
   $("#visionneuse").addEventListener("close", () => { vis.ptrs.clear(); vis.retour?.focus(); });
 
-  // menu : depuis les résultats, revenir à la vitrine et à la section demandée
-  document.querySelectorAll(".nav a").forEach((a) => a.addEventListener("click", (e) => {
-    if (a.pathname !== location.pathname || !a.hash) return; // lien vers l'autre page, ou vers le carnet
-    e.preventDefault();
-    if (a.hash === "#q") { $("#q").focus(); $("#q").scrollIntoView({ block: "center", behavior: reduit ? "auto" : "smooth" }); return; }
-    if (location.search) { history.pushState(null, "", location.pathname + a.hash); chercher(); } else history.replaceState(null, "", a.hash);
-    const cible = $(a.hash);
-    cible.scrollIntoView({ behavior: reduit ? "auto" : "smooth" });
-    cible.focus({ preventScroll: true });
-  }));
-
   if (ADMIN) brancherEdition();
 }
 
@@ -653,7 +688,7 @@ function ouvrirEdition(id, depuis) {
   enEdition = { id, depuis, base, f };
   $("#ed-titre").textContent = `Relire la fiche, page ${f.source.vue} du registre, ligne ${f.source.ligne ?? "sans numéro"}`;
   $("#ed-champs").innerHTML = CHAMPS.map(([k, l]) => champEdition(k, l, f)).join("")
-    + `<div class="champ"><label for="ed-par">Votre nom ou pseudonyme <span aria-hidden="true">*</span></label><input id="ed-par" name="par" type="text" required aria-required="true" autocomplete="nickname" aria-describedby="err-par" value="${esc(localStorage.getItem("serdux-nom") || "")}"><p id="err-par" class="erreur" hidden></p></div>`;
+    + `<div class="champ"><label for="ed-par">Votre nom ou pseudonyme <span aria-hidden="true">*</span></label><input id="ed-par" name="par" type="text" required aria-required="true" autocomplete="nickname" aria-describedby="err-par" value="${esc(localStorage.getItem("serdux-nom") || session()?.nom || "")}"><p id="err-par" class="erreur" hidden></p></div>`;
   $("#edition").showModal();
 }
 
@@ -696,7 +731,9 @@ async function enregistrerEdition(mode) {
   const incertain = mode === "valider" ? [] : base.incertain.filter((k) => !changes.includes(k));
   enEdition = null;
   $("#edition").close();
-  await sauver(id, { valeurs, incertain, validation: { statut: corrige ? "corrige" : "valide", par, le } },
+  const avant = appliquer(base), journal = [...(corrections[id]?.historique || []),
+    { par, le, action: corrige ? "corrige" : "valide", champs: Object.fromEntries(changes.filter((k) => (avant[k] ?? null) !== valeurs[k]).map((k) => [k, [avant[k] ?? null, valeurs[k]]])) }];
+  await sauver(id, { valeurs, incertain, validation: { statut: corrige ? "corrige" : "valide", par, le }, historique: journal },
     corrige ? `Fiche corrigée par ${par} (${changes.length} champ${changes.length > 1 ? "s" : ""}). Elle est enregistrée dans ce navigateur.`
       : `Fiche validée telle quelle par ${par}. Elle est enregistrée dans ce navigateur.`);
   (document.querySelector(`[data-corriger="${id}"]`) || depuis)?.focus();
@@ -727,20 +764,20 @@ function brancherEdition() {
   });
 }
 
-function exporter(format = "csv") {
+function exporter(format = "csv", lot_ = resultats, sujet_ = null) {
   if (format === "json") {
-    const lot = resultats.map((f) => Object.fromEntries([["registre", f.source.cote], ["vue", f.source.vue], ["ligne", f.source.ligne], ...CHAMPS.map(([k]) => [k, f[k] ?? null]),
+    const lot = lot_.map((f) => Object.fromEntries([["registre", f.source.cote], ["vue", f.source.vue], ["ligne", f.source.ligne], ...CHAMPS.map(([k]) => [k, f[k] ?? null]),
       ["commune", communeDe(f) || null], ["statut", f.validation.statut], ["incertain", f.incertain]]));
-    const nom = `original-${new Date().toISOString().slice(0, 10)}.json`;
+    const nom = `plume-${sujet_ || "fiches"}-${new Date().toISOString().slice(0, 10)}.json`;
     telecharger(new Blob([JSON.stringify(lot, null, 1)], { type: "application/json" }), nom);
     return dire(`${pluriel(lot.length, "fiche")} exportée${lot.length > 1 ? "s" : ""} dans ${nom}.`);
   }
   const cols = ["vue", "ligne", ...CHAMPS.map(([k]) => k), "commune", "statut", "incertain"];
   const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const rows = resultats.map((f) => [f.source.vue, f.source.ligne, ...CHAMPS.map(([k]) => f[k]), communeDe(f), f.validation.statut, f.incertain.join(" ")].map(cell).join(";"));
+  const rows = lot_.map((f) => [f.source.vue, f.source.ligne, ...CHAMPS.map(([k]) => f[k]), communeDe(f), f.validation.statut, f.incertain.join(" ")].map(cell).join(";"));
   const p = new URLSearchParams(location.search);
-  const sujet = norm([p.get("q"), p.get("commune"), p.get("metier"), p.get("de"), p.get("a"), p.get("amin") && p.get("amin") + "ans", p.get("amax") && p.get("amax") + "ans"].filter(Boolean).join(" ")).replace(/ /g, "-") || "toutes";
-  const nom = `original-${sujet}-${new Date().toISOString().slice(0, 10)}.csv`;
+  const sujet = sujet_ || norm([p.get("q"), p.get("commune"), p.get("metier"), p.get("de"), p.get("a"), p.get("amin") && p.get("amin") + "ans", p.get("amax") && p.get("amax") + "ans"].filter(Boolean).join(" ")).replace(/ /g, "-") || "toutes";
+  const nom = `plume-${sujet}-${new Date().toISOString().slice(0, 10)}.csv`;
   telecharger(new Blob(["\ufeff" + [cols.join(";"), ...rows].join("\r\n")], { type: "text/csv" }), nom);
   dire(`${pluriel(rows.length, "fiche")} exportée${rows.length > 1 ? "s" : ""} dans ${nom}.`);
 }
@@ -761,12 +798,17 @@ function telecharger(blob, nom) {
     });
     fiches.forEach((f) => { const k = cleNom(f); if (k) (parNom.get(k) || parNom.set(k, []).get(k)).push(f); });
     taille(localStorage.getItem("original-taille") === "gros");
+    sexes();
     reglages();
     suggestions();
     brancher();
     if (!ADMIN) vitrine();
     chercher();
-    if (location.search && !ADMIN) $("#resultats").scrollIntoView();
+    if (!ADMIN && new URLSearchParams(location.search).get("connexion") === "1") {
+      const p = new URLSearchParams(location.search); p.delete("connexion");
+      history.replaceState(null, "", (p.toString() ? "?" + p : location.pathname) + location.hash);
+      ouvrirConnexion(null, "L’espace de relecture demande un compte administrateur.");
+    } else if (location.search && !ADMIN && !location.hash.replace(/^#\/?/, "")) $("#resultats").scrollIntoView();
   })
   .catch(() => {
     $("#compte").textContent = "";
@@ -783,95 +825,10 @@ function aller(params) {
 }
 
 function vitrine() {
-  const totalFiches = fiches.length.toLocaleString("fr-FR");
-  $("#total-vies").textContent = totalFiches;
-
-  // frise : années tirées des données (celles qui pèsent au moins 1 % des décès datés, et l'intervalle entre elles)
-  const parMois = {}, parAn = {};
-  fiches.forEach((f) => {
-    const m = (f.date_deces || "").slice(0, 7);
-    if (!/^\d{4}-\d{2}$/.test(m)) return;
-    parMois[m] = (parMois[m] || 0) + 1; parAn[m.slice(0, 4)] = (parAn[m.slice(0, 4)] || 0) + 1;
-  });
-  const dates = Object.values(parAn).reduce((t, n) => t + n, 0);
-  const fortes = Object.keys(parAn).filter((y) => parAn[y] >= dates / 100).map(Number);
-  const y0 = Math.min(...fortes), y1 = Math.max(...fortes);
-  const annees = Array.from({ length: y1 - y0 + 1 }, (_, i) => y0 + i);
-  const mois = annees.flatMap((y) => Array.from({ length: 12 }, (_, i) => `${y}-${String(i + 1).padStart(2, "0")}`));
-  const nb = (m) => parMois[m] || 0;
-  const max = Math.max(...mois.map(nb));
-  const total = mois.reduce((t, m) => t + nb(m), 0);
-  const nomMois = (m) => `${MOIS[+m.slice(5) - 1]} ${m.slice(0, 4)}`;
-  $("#frise-resume").textContent = `${total.toLocaleString("fr-FR")} décès datés entre ${y0} et ${y1}${dates > total ? `, et ${dates - total} en dehors de cette période` : ""}. Chaque barre est un mois ; choisissez une année pour voir ses fiches.`;
-  const g = $("#frise-graphe");
-  g.style.setProperty("--n", mois.length);
-  g.innerHTML = `<p class="frise-valeur" id="frise-valeur" aria-hidden="true">Survolez, touchez ou parcourez les mois au clavier.</p>
-    <div class="barres" role="slider" tabindex="0" aria-label="Décès par mois, flèches gauche et droite pour parcourir" aria-valuemin="0" aria-valuemax="${mois.length - 1}" aria-valuenow="0" aria-valuetext="${nomMois(mois[0])} : ${nb(mois[0])} décès">
-    ${mois.map((m) => `<span class="barre-mois" style="--h:${(nb(m) / max).toFixed(3)}"></span>`).join("")}</div>
-    <div class="annees">${annees.map((y) => `<button type="button" class="annee" data-annee="${y}">${y}<span class="annee-n">${parAn[y] || 0} décès</span></button>`).join("")}</div>`;
-  const barres = g.querySelector(".barres");
-  const choisir = (i) => {
-    i = Math.max(0, Math.min(mois.length - 1, i));
-    g.querySelector(".actif")?.classList.remove("actif");
-    barres.children[i].classList.add("actif");
-    barres.setAttribute("aria-valuenow", i);
-    barres.setAttribute("aria-valuetext", `${nomMois(mois[i])} : ${nb(mois[i])} décès`);
-    $("#frise-valeur").innerHTML = `<strong>${nomMois(mois[i])}</strong> : ${nb(mois[i])} décès`;
-    return i;
-  };
-  let courant = 0;
-  const sous = (e) => { const r = barres.getBoundingClientRect(); return Math.floor(((e.clientX - r.left) / r.width) * mois.length); };
-  barres.addEventListener("pointermove", (e) => { courant = choisir(sous(e)); });
-  barres.addEventListener("pointerdown", (e) => { courant = choisir(sous(e)); });
-  barres.addEventListener("focus", () => { courant = choisir(courant); });
-  barres.addEventListener("keydown", (e) => {
-    const pas = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -12, PageUp: 12, Home: -1e4, End: 1e4 }[e.key];
-    if (pas) { e.preventDefault(); courant = choisir(courant + pas); }
-  });
-  g.addEventListener("click", (e) => { const b = e.target.closest("[data-annee]"); if (b) aller({ de: b.dataset.annee, a: b.dataset.annee }); });
-  // le même contenu en tableau pour les lecteurs d'écran
-  $("#frise-tableau").innerHTML = `<div class="sr"><table><caption>Décès datés par mois et par année</caption>
-    <thead><tr><th scope="col">Année</th>${MOIS.map((m) => `<th scope="col">${m}</th>`).join("")}<th scope="col">Total</th></tr></thead>
-    <tbody>${annees.map((y) => `<tr><th scope="row">${y}</th>${MOIS.map((_, i) => `<td>${nb(`${y}-${String(i + 1).padStart(2, "0")}`)}</td>`).join("")}<td>${parAn[y] || 0}</td></tr>`).join("")}</tbody></table></div>`;
-
-  // communes : rapprochées de la commune officielle (même règle que le filtre), en liste et sur la carte
-  const parCommune = {};
-  fiches.forEach((f) => { const c = communeDe(f); if (c) parCommune[c] = (parCommune[c] || 0) + 1; });
-  const classees = Object.entries(parCommune).sort((x, y) => y[1] - x[1]);
-  const top = classees.slice(0, 10);
-  $("#communes-liste").innerHTML = top.map(([c, n]) => `<li><button type="button" class="commune" data-commune="${esc(c)}" style="--w:${(n / top[0][1]).toFixed(3)}">
-    <span class="commune-nom">${esc(c)}</span><span class="commune-n">${n} fiches</span><span class="commune-barre" aria-hidden="true"></span></button></li>`).join("");
-  communesClassees = classees;
-  document.querySelectorAll("#communes-liste, #carte").forEach((el) => el.addEventListener("click", (e) => { const b = e.target.closest("[data-commune]"); if (b) ouvrirCommune(b.dataset.commune, b); }));
-  dessinerCarte(classees);
-  $("#stats-corps").innerHTML = stats(fiches);
+  $("#total-vies").textContent = fiches.length.toLocaleString("fr-FR");
   tirerMot();
   simulateur();
-
-  // les barres poussent quand elles entrent à l'écran
-  const io = new IntersectionObserver((es) => es.forEach((x) => { if (x.isIntersecting) { x.target.classList.add("vu"); io.unobserve(x.target); } }), { threshold: 0.25 });
-  document.querySelectorAll(".frise-graphe, .communes-liste, .etapes").forEach((el) => io.observe(el));
-
-  // loupe du héros : les noms lus sur la vue 2 défilent au rythme de la bande de lecture
-  const noms = fiches.filter((f) => f.source.vue === 2 && f.nom).map((f) => [f.prenoms, f.nom].filter(Boolean).join(" "));
-  const ol = $("#loupe-noms");
-  if (!noms.length) return;
-  let i = 0;
-  const montrer = () => {
-    ol.innerHTML = noms.slice(i, i + 4).concat(noms.slice(0, Math.max(0, i + 4 - noms.length))).map((n, k) => `<li style="--k:${k}">${esc(n)}</li>`).join("");
-    i = (i + 1) % noms.length;
-  };
-  montrer();
-  let minuteur = reduit ? null : setInterval(montrer, 2400);
-  const pause = $("#loupe-pause");
-  const figer = (oui) => {
-    clearInterval(minuteur); minuteur = oui ? null : setInterval(montrer, 2400);
-    document.body.classList.toggle("loupe-figee", oui);
-    pause.setAttribute("aria-pressed", String(oui));
-    pause.textContent = oui ? "Reprendre" : "Mettre en pause";
-  };
-  if (reduit) figer(true);
-  pause.addEventListener("click", () => figer(pause.getAttribute("aria-pressed") !== "true"));
+  majProgres();
 }
 
 // --- carte des domiciles : contours des communes de Pays de Montbéliard Agglomération, un disque par commune (surface = nombre de fiches) ---
@@ -980,7 +937,7 @@ function envoyerProposition(e) {
   $("#proposition").close();
   const y = scrollY; chercher(); scrollTo(0, y);
   dire(`Merci. Votre proposition pour « ${libelle} » s’est ouverte dans GitHub : validez-la là-bas pour l’envoyer aux relecteurs. Elle reste affichée ici en attente de relecture.`);
-  if (depuis?.closest("#dechiffre")) { tirerMot(); return $("#dechiffre-mot")?.focus(); }
+  if ($("#fiche-detail")?.open) { ouvrirFiche(cle(f)); return $(`#fiche-detail [data-proposer][data-champ="${k}"]`)?.focus(); }
   (document.querySelector(`[data-proposer="${cle(f)}"][data-champ="${k}"]`) || depuis)?.focus();
 }
 
@@ -1240,7 +1197,7 @@ function champPlage(id, legende, kMin, kMax, min, max, libMin, libMax, unite) {
   </fieldset>`;
 }
 
-function brancherPlage(id, kMin, kMax, B0, B1, pasPage) {
+function brancherPlage(id, kMin, kMax, B0, B1, pasPage, surChange = null) {
   const boite = document.querySelector(`[data-plage="${id}"]`), curseur = boite.querySelector(".curseur");
   const unite = curseur.dataset.unite, lib = (v) => `${v}${unite}`;
   const poignees = { min: boite.querySelector('[data-bout="min"].poignee'), max: boite.querySelector('[data-bout="max"].poignee') };
@@ -1267,7 +1224,7 @@ function brancherPlage(id, kMin, kMax, B0, B1, pasPage) {
   // une poignée aux bornes = pas de limite de ce côté
   function appliquer(tout = false) {
     clearTimeout(minuteur); minuteur = null;
-    const ecrire = () => { minuteur = null; ecrireFiltres({ [kMin]: v.min === B0 ? "" : v.min, [kMax]: v.max === B1 ? "" : v.max }); };
+    const ecrire = () => { minuteur = null; surChange ? surChange(v.min, v.max) : ecrireFiltres({ [kMin]: v.min === B0 ? "" : v.min, [kMax]: v.max === B1 ? "" : v.max }); };
     tout ? ecrire() : (minuteur = setTimeout(ecrire, 120));
   }
   function poser(bout, x, saufChamp) {
@@ -1341,24 +1298,21 @@ function historique(f) {
   const etapes = [
     `Lue par l’IA sur la page ${f.source.vue} du registre.`,
     doutes.length ? `L’IA a signalé ${doutes.length > 1 ? `${doutes.length} lectures incertaines` : "une lecture incertaine"} : ${doutes.join(", ").toLowerCase()}.` : "L’IA n’a signalé aucune lecture incertaine.",
-    v.statut === "a_verifier" ? "Pas encore relue par un humain." : `${v.statut === "corrige" ? "Corrigée" : "Validée"} par ${esc(v.par || "un relecteur")}${v.le ? ` le ${dateLisible(v.le)}` : ""}.`,
     ...corriges.map((k) => `${libelle(k)} corrigé : « ${esc(f.lecture_ia[k] ?? "rien")} » devient « ${esc(f[k] ?? "rien")} ».`),
+    ...(f.historique || []).map((h) => `${h.action === "corrige" ? "Corrigée" : "Validée telle quelle"} par ${esc(h.par)}${h.le ? ` le ${dateLisible(h.le)}` : ""}${Object.keys(h.champs || {}).length ? ` : ${Object.entries(h.champs).map(([k, [a, b]]) => `${libelle(k).toLowerCase()} « ${esc(a ?? "rien")} » devient « ${esc(b ?? "rien")} »`).join(", ")}` : ""}.`),
+    ...(!f.historique?.length ? [v.statut === "a_verifier" ? "Pas encore relue par un humain." : `${v.statut === "corrige" ? "Corrigée" : "Validée"} par ${esc(v.par || "un relecteur")}${v.le ? ` le ${dateLisible(v.le)}` : ""}.`] : []),
   ];
-  return `<ol class="historique" aria-label="Historique de la fiche">${etapes.map((t, i) => `<li${i === 2 && v.statut !== "a_verifier" ? ' class="fait"' : ""}>${t}</li>`).join("")}</ol>`;
+  return `<ol class="historique" aria-label="Historique de la fiche">${etapes.map((t, i) => `<li${i >= 2 && !/^Pas encore/.test(t) ? ' class="fait"' : ""}>${t}</li>`).join("")}</ol>`;
+}
+// la mention de relecture, sur chaque fiche : qui, et quand
+function relue(f) {
+  const v = f.validation;
+  return `<p class="relue${v.statut === "a_verifier" ? "" : " relue-faite"}">${v.statut === "a_verifier" ? "Pas encore relue par un humain." : `${v.statut === "corrige" ? "Corrigée" : "Relue et validée"} par ${esc(v.par || "un relecteur")}${v.le ? ` le ${dateLisible(v.le)}` : ""}.`}</p>`;
 }
 
 // --- homonymes possibles : même nom à l'oreille (phon), jamais fusionnés ---
 const parNom = new Map();
 const cleNom = (f) => { const n = norm(f.nom).split(" ")[0]; return n.length > 2 ? phon(n) : ""; };
-function homonymes(f) {
-  const autres = (parNom.get(cleNom(f)) || []).filter((o) => o !== f && o._i !== f._i);
-  if (!autres.length) return "";
-  const lignes = autres.slice(0, 6).map((o) => `<li><a href="?q=${encodeURIComponent(o.nom)}">${esc([o.prenoms, o.nom].filter(Boolean).join(" "))}</a>${o.date_deces ? `, décès le ${dateLisible(o.date_deces)}` : ""}${communeDe(o) ? `, ${esc(communeDe(o))}` : ""}${o.age != null ? `, ${o.age} ans` : ""}</li>`).join("");
-  return `<details class="homonymes"><summary>${autres.length > 1 ? `${autres.length} homonymes possibles` : "1 homonyme possible"}</summary>
-    <p class="aide-champ">Même nom à l’oreille ailleurs dans le registre. C’est une piste : rien n’est fusionné, vérifiez les prénoms, l’âge et le domicile.</p>
-    <ul>${lignes}</ul>${autres.length > 6 ? `<p><a href="?q=${encodeURIComponent(f.nom)}">Voir les ${autres.length} fiches</a></p>` : ""}</details>`;
-}
-
 // --- carnet : fiches épinglées, gardées dans ce navigateur ---
 function epingler(b) {
   const id = b.dataset.epingler, oui = !carnet.has(id);
@@ -1396,95 +1350,43 @@ function blocBarres(titre, paires, note = "") {
       <tbody>${paires.map(([l, n]) => `<tr><th scope="row">${esc(l)}</th><td>${n.toLocaleString("fr-FR")}</td><td>${pct(n, tot)}</td></tr>`).join("")}</tbody></table></details>
   </figure>`;
 }
-function stats(lot, avecCommunes = false) {
+function stats(lot) {
   const ages = lot.map((f) => f.age).filter((x) => x !== null && x !== undefined).sort((x, y) => x - y);
   const moy = ages.length ? ages.reduce((s, x) => s + x, 0) / ages.length : null;
   const med = ages.length ? ages[Math.floor(ages.length / 2)] : null;
-  const enfants = ages.filter((x) => x < 5).length;
-  const valides = lot.filter((f) => f.validation.statut !== "a_verifier").length, doutes = lot.filter((f) => f.incertain.length).length;
+  const enfants = ages.filter((x) => x < 15).length;
+  const valides = lot.filter((f) => f.validation.statut !== "a_verifier").length;
   const ans = [...compter(lot, annee)].sort((x, y) => x[0] - y[0]);
   const parMoisAn = compter(lot, (f) => /^\d{4}-\d{2}/.test(f.date_deces || "") ? +f.date_deces.slice(5, 7) : null);
   const top = (m, n) => [...m].sort((x, y) => y[1] - x[1] || String(x[0]).localeCompare(String(y[0]))).slice(0, n);
-  const metiers = top(compter(lot, (f) => { const k = (f.profession || "").trim(); const m = k.toLowerCase(); return k.length > 2 && !/^(id|idem|sans)$/.test(m) ? (/^cultr?$/.test(m) ? "cultivateur" : m) : null; }), 8);
+  const metiers = top(compter(lot, metierDe), 8);
   const noms = top(compter(lot, (f) => (f.nom || "").trim() || null), 8);
+  const sx = compter(lot, (f) => f._sexe || "?");
   const chiffre = (n, t) => `<div><dt>${t}</dt><dd>${n}</dd></div>`;
-  const pire = ages.length ? lot.find((f) => f.age === ages[ages.length - 1]) : null;
   return `<dl class="stat-chiffres">
       ${chiffre(lot.length.toLocaleString("fr-FR"), lot.length > 1 ? "fiches" : "fiche")}
       ${moy !== null ? chiffre(`${Math.round(moy)} ans`, "âge moyen au décès") : ""}
       ${med !== null ? chiffre(`${med} ans`, "âge médian") : ""}
-      ${ages.length ? chiffre(pct(enfants, ages.length), "morts avant 5 ans") : ""}
-      ${pire ? chiffre(`${pire.age} ans`, `le plus âgé : ${esc([pire.prenoms, pire.nom].filter(Boolean).join(" "))}`) : ""}
+      ${ages.length ? chiffre(pct(enfants, ages.length), "enfants (moins de 15 ans)") : ""}
       ${chiffre(pct(valides, lot.length), "relues par un humain")}
-      ${chiffre(pct(doutes, lot.length), "avec au moins une lecture incertaine")}
     </dl>
-    <div class="stat-grille">
-      ${blocBarres("Âge au décès", TRANCHES.map(([a, b, l]) => [l, ages.filter((x) => x >= a && x <= b).length]).filter((x) => x[1]), ages.length < lot.length ? `${lot.length - ages.length} fiche${lot.length - ages.length > 1 ? "s" : ""} sans âge lisible.` : "")}
-      ${blocBarres("Situation familiale", Object.entries(SITUATIONS).map(([k, l]) => [l, lot.filter((f) => (k === "inconnu" ? !f.etat_civil : f.etat_civil === k)).length]).filter((x) => x[1]), "Le registre écrit « marié » sans distinguer homme et femme.")}
-      ${blocBarres("Métiers les plus fréquents", metiers, "Graphies du registre, telles qu’écrites.")}
-      ${blocBarres("Noms de famille les plus fréquents", noms)}
-      ${blocBarres("Décès selon le mois de l’année", MOIS.map((m, i) => [m, parMoisAn.get(i + 1) || 0]).filter((x) => x[1]))}
-      ${ans.length > 1 ? blocBarres("Décès par année", ans.map(([y, n]) => [String(y), n])) : ""}
-      ${avecCommunes ? blocBarres("Communes les plus présentes", top(compter(lot, communeDe), 8)) : ""}
+    <div class="stat-groupes">
+      <section class="stat-groupe" aria-labelledby="sg-qui"><h3 id="sg-qui">Qui</h3><div class="stat-grille">
+        ${blocBarres("Âge au décès", TRANCHES.map(([a, b, l]) => [l, ages.filter((x) => x >= a && x <= b).length]).filter((x) => x[1]), ages.length < lot.length ? `${lot.length - ages.length} fiche${lot.length - ages.length > 1 ? "s" : ""} sans âge lisible.` : "")}
+        ${blocBarres("Hommes et femmes", [["femmes", sx.get("F") || 0], ["hommes", sx.get("M") || 0], ["non déterminé", sx.get("?") || 0]].filter((x) => x[1]), NOTE_SEXE)}
+        ${blocBarres("Situation familiale", Object.entries(SITUATIONS).map(([k, l]) => [l, lot.filter((f) => (k === "inconnu" ? !f.etat_civil : f.etat_civil === k)).length]).filter((x) => x[1]))}
+      </div></section>
+      <section class="stat-groupe" aria-labelledby="sg-quand"><h3 id="sg-quand">Quand</h3><div class="stat-grille">
+        ${blocBarres("Décès selon le mois de l’année", MOIS.map((m, i) => [m, parMoisAn.get(i + 1) || 0]).filter((x) => x[1]))}
+        ${ans.length > 1 ? blocBarres("Décès par année", ans.map(([y, n]) => [String(y), n])) : ""}
+      </div></section>
+      <section class="stat-groupe" aria-labelledby="sg-quoi"><h3 id="sg-quoi">Métiers et familles</h3><div class="stat-grille">
+        ${blocBarres("Métiers les plus fréquents", metiers, "Abréviations regroupées : « cult » et « cultr » comptent pour cultivateur.")}
+        ${blocBarres("Noms de famille les plus fréquents", noms)}
+      </div></section>
     </div>`;
 }
-
-// =====================================================================
-// --- panneau d'une commune : carte postale ancienne, nom, statistiques ---
-// La carte postale se dépose dans images/cartes/<nom-sans-accents>.jpg (ex. montbeliard.jpg, vieux-charmont.jpg).
-// =====================================================================
-let communesClassees = [], communeOuverte = -1;
-const fichierCarte = (nom) => `images/cartes/${norm(nom).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}.jpg`;
-function ouvrirCommune(nom, depuis) {
-  const d = $("#commune-fiche");
-  if (!d) return aller({ commune: nom });
-  communeOuverte = communesClassees.findIndex(([c]) => c === nom);
-  const lot = fiches.filter((f) => communeDe(f) === nom);
-  const km = distanceKm(nom, "Montbéliard");
-  $("#cf-titre").textContent = nom;
-  $("#cf-corps").innerHTML = `
-    <figure class="cf-carte">
-      <img src="${fichierCarte(nom)}" alt="Carte postale ancienne de ${esc(nom)}" onerror="this.closest('figure').classList.add('provisoire')">
-      <div class="cf-provisoire" aria-hidden="true"><span class="cf-provisoire-nom">${esc(nom)}</span><span>Souvenir du Pays de Montbéliard</span></div>
-      <figcaption>Carte postale ancienne de ${esc(nom)}<span class="cf-attente"> : image provisoire, la vraie carte arrive bientôt</span>.</figcaption>
-    </figure>
-    <p class="cf-rang">${communeOuverte >= 0 ? `${communeOuverte + 1}<sup>${communeOuverte ? "e" : "re"}</sup> commune la plus présente (sur ${communesClassees.length} lieux cités)` : ""}${km !== Infinity && km > 0.5 ? `, à ${Math.round(km)} km de Montbéliard` : ""}. ${pct(lot.length, fiches.length)} des fiches du registre.</p>
-    <p><button type="button" class="bouton bouton-plein" data-voir-commune="${esc(nom)}">Voir les ${pluriel(lot.length, "fiche")}</button></p>
-    ${stats(lot)}`;
-  $("#cf-prec").disabled = communeOuverte <= 0;
-  $("#cf-suiv").disabled = communeOuverte < 0 || communeOuverte >= communesClassees.length - 1;
-  if (!d.open) { d.retour = depuis; d.showModal(); }
-  d.querySelector(".tiroir-corps").scrollTop = 0;
-  $("#cf-titre").focus();
-}
-
-// =====================================================================
-// --- déchiffre-moi : un mot incertain à la fois, sur l'extrait du registre ---
-// =====================================================================
-const GAUCHE = ["nom", "prenoms", "profession", "domicile", "age", "date_deces"];
-let motCourant = null;
-function tirerMot() {
-  const zone = $("#dechiffre-corps");
-  if (!zone) return;
-  const reste = [];
-  for (const f of fiches) if (f.y_haut != null && f.validation.statut === "a_verifier") for (const k of f.incertain) if (libelle(k) && !propositions[`${cle(f)}|${k}`]) reste.push([f, k]);
-  const faites = Object.keys(propositions).length;
-  if (!reste.length) { zone.innerHTML = `<p><strong>Plus aucun mot à déchiffrer : merci !</strong></p>`; return; }
-  const [f, k] = reste[Math.floor(Math.random() * reste.length)];
-  motCourant = [f, k];
-  const gauche = GAUCHE.includes(k), lu = f[k] == null || f[k] === "" ? "rien" : k === "etat_civil" ? ETAT_CIVIL[f[k]] || f[k] : f[k];
-  zone.innerHTML = `<div class="dechiffre-carte">
-      <p class="source">Page ${f.source.vue} du registre, ligne ${f.source.ligne ?? "sans numéro"}, ${gauche ? "page de gauche" : "page de droite"}. La bande marque la ligne.</p>
-      <figure class="dechiffre-extrait">${extrait(f, gauche ? 0 : 50, gauche ? 50 : 100, Math.max(0, f.y_haut - 3), Math.min(100, f.y_bas + 3), `Ligne du registre où se trouve le champ ${libelle(k).toLowerCase()} à déchiffrer`)}</figure>
-      <h3 id="dechiffre-mot" tabindex="-1">${libelle(k)} : l’IA a lu « ${esc(lu)} », sans en être sûre</h3>
-      <p>Que lisez-vous sur la ligne ? Même une lecture partielle aide les relecteurs.</p>
-      <div class="dechiffre-actions">
-        <button type="button" class="bouton bouton-plein" data-dechiffrer>Proposer ma lecture</button>
-        <button type="button" class="bouton" data-autre-mot>Un autre mot</button>
-      </div>
-    </div>
-    <p class="dechiffre-progres">${faites ? `Vous avez proposé ${pluriel(faites, "lecture")}. ` : ""}Il reste ${pluriel(reste.length, "lecture incertaine")} à vérifier dans le registre.</p>`;
-}
+const metierDe = (f) => { const k = (f.profession || "").trim(), m = k.toLowerCase(); return k.length > 2 && !/^(id|idem|sans.*|s\.? ?p.*|enfants?|mort.*)$/.test(m) ? (/^cultr?\.?$/.test(m) ? "cultivateur" : m) : null; };
 
 // =====================================================================
 // --- passage à l'échelle : coût et temps mesurés sur ce registre ---
@@ -1519,6 +1421,7 @@ function reglages(nom, oui) {
 
 // --- branchements des ajouts ---
 function brancherExtras() {
+  brancherPlume();
   document.querySelectorAll("[data-reglage]").forEach((b) => b.addEventListener("click", () => reglages(b.dataset.reglage, b.getAttribute("aria-pressed") !== "true")));
   const menu = $("#acces");
   if (menu) {
@@ -1551,25 +1454,586 @@ function brancherExtras() {
     });
   }
 
-  // panneau de commune
-  const d = $("#commune-fiche");
-  if (d) {
-    d.addEventListener("click", (e) => {
-      if (e.target === d || e.target.closest("#cf-fermer")) return d.close();
-      if (e.target.closest("#cf-prec")) return ouvrirCommune(communesClassees[communeOuverte - 1][0]);
-      if (e.target.closest("#cf-suiv")) return ouvrirCommune(communesClassees[communeOuverte + 1][0]);
-      const v = e.target.closest("[data-voir-commune]");
-      if (v) { d.close(); aller({ commune: v.dataset.voirCommune }); }
-    });
-    d.addEventListener("close", () => { if (!document.body.classList.contains("a-requete")) d.retour?.focus(); });
-  }
-
-  // déchiffre-moi
-  $("#dechiffre-corps")?.addEventListener("click", (e) => {
-    if (e.target.closest("[data-autre-mot]")) { tirerMot(); return $("#dechiffre-mot").focus(); }
-    const b = e.target.closest("[data-dechiffrer]");
-    if (b && motCourant) ouvrirProposition(cle(motCourant[0]), motCourant[1], b);
-  });
   const leg = $("#legende");
   if (leg) leg.innerHTML = `${DOUTE} : l’IA n’est pas sûre de sa lecture, vérifiez sur l’image. Sans marque : lecture nette. Le badge dit si un humain a relu la fiche.`;
+}
+
+// =====================================================================
+// --- Plume : sexe déduit, onglets, Explorer, fiche détaillée, Déchiffre-moi, Registre, connexion ---
+// =====================================================================
+
+// --- sexe déduit : le registre ne l'écrit pas ; on le lit dans la situation, le prénom, le métier ---
+const PRENOMS_F = new Set(("catherine cathne cath cathe marie suzanne susanne marguerite louise lse elisabeth elizabeth julie anne clemence marianne adele francoise jeanne "
+  + "elise sophie rose emilie charlotte eugenie josephine pauline henriette caroline anna lina judith eleonore leopoldine celestine rosine emma pierrette fanny genereuse "
+  + "rosalie leonie eve hortense therese christine victorine madeleine zeline philomene amelie augustine barbe salome frederique virginie lucie mathilde laure clara cecile "
+  + "alice berthe marthe juliette justine esther sara sarah elisa eliza elize emelie aline albertine alexandrine annette anette appoline apolline celine claudine constance "
+  + "constce delphine elvire emeline estelle euphrosine flore florentine gabrielle helene irma isabelle jenny julia julienne laurence leontine lisette louisa lucile lucia "
+  + "lucienne lydie magdeleine marceline maria marion martine melanie octavie olympe pelagie perrine philippine reine rosa seraphine sidonie stephanie valerie veronique "
+  + "victoire vilhelmine wilhelmine zoe").split(" "));
+const PRENOMS_M = new Set(("pierre pre jean jn charles chles chs ch georges george gs gges jacques louis frederic fred jules francois fois joseph emile paul eugene henri "
+  + "henry auguste augte augustin david nicolas victor leopold leon adolphe constant christophe alphonse edouard samuel alexandre daniel philippe edmond marc leonard antoine "
+  + "julien alexis andre alfred gme guillaume albert christian aime hippolyte abraham adam adrien amedee amede anatole armand arthur barthelemy benjamin benoit bernard cesar "
+  + "clement colombin conrad denis desire etienne ernest felix ferdinand fernand feriol francis fridolin gabriel gaspard gustave gve isaac jacob jeremie jerome justin "
+  + "laurent lucien martin mathieu matthieu michel napoleon noel octave oscar pascal paulin philibert prosper raymond remy rene richard robert seraphin simon theodore "
+  + "theophile thomas timothee valentin xavier").split(" "));
+const NOTE_SEXE = "Sexe déduit, le registre ne l’écrit pas : situation (veuf, veuve), prénom, métier au féminin. « Non déterminé » quand rien ne permet de trancher.";
+function sexeDe(f) {
+  if (f.etat_civil === "veuve") return "F";
+  if (f.etat_civil === "veuf") return "M";
+  const p = norm(f.prenoms).split(" ")[0];
+  if (PRENOMS_F.has(p)) return "F";
+  if (PRENOMS_M.has(p)) return "M";
+  if (/(euse|trice|iere|ienne|esse)\b|\b(servante|menagere|sage femme|epouse|femme|fille)\b/.test(norm(f.profession))) return "F";
+  const t = norm(f.transcription_brute);
+  if (/\b(fille|nee|epouse|veuve)\b/.test(t)) return "F";
+  if (/\b(fils|veuf|epoux)\b/.test(t)) return "M";
+  return null;
+}
+function sexes() { fiches.forEach((f) => { f._sexe = sexeDe(f); }); }
+
+// --- les chiffres d'un lot de fiches (une commune, une période) ---
+function chiffres(lot) {
+  const ages = lot.map((f) => f.age).filter((x) => x !== null && x !== undefined);
+  const metier = [...compter(lot, metierDe)].sort((x, y) => y[1] - x[1])[0];
+  return {
+    n: lot.length, h: lot.filter((f) => f._sexe === "M").length, f: lot.filter((f) => f._sexe === "F").length,
+    nd: lot.filter((f) => !f._sexe).length, enfants: ages.filter((x) => x < 15).length,
+    moy: ages.length ? Math.round(ages.reduce((s, x) => s + x, 0) / ages.length) : null, metier,
+  };
+}
+
+// =====================================================================
+// --- onglets : l'adresse dit la page (#/explorer/cartographie), la recherche reste dans ?q=… ---
+// =====================================================================
+const ANCRES = { frise: "explorer/statistiques", stats: "explorer/statistiques", communes: "explorer/cartographie", methode: "", dechiffre: "dechiffre", lecture: "dechiffre", q: "" };
+const SOUS = { explorer: ["statistiques", "cartographie"], plus: ["registre", "methode"] };
+const TITRES = { accueil: "Plume, les registres de Montbéliard lisibles par tous", statistiques: "Statistiques", cartographie: "Cartographie", dechiffre: "Déchiffre-moi", registre: "Le registre page par page", methode: "La méthode" };
+let routeCourante = null;
+function router(depuisClic = false) {
+  if (!document.querySelector(".page")) return; // espace de relecture : une seule page
+  let h = location.hash.replace(/^#/, "");
+  if (h in ANCRES) h = ANCRES[h];
+  else if (h && !h.startsWith("/")) return; // ancre interne (lien d'évitement) : on reste où l'on est
+  h = h.replace(/^\//, "");
+  let [page, sous] = h.split("/");
+  if (!["explorer", "dechiffre", "plus"].includes(page)) page = "accueil";
+  if (SOUS[page] && !SOUS[page].includes(sous)) sous = SOUS[page][0];
+  const route = `${page}/${sous || ""}`;
+  if (route === routeCourante && fiches.length) return;
+  document.querySelectorAll(".page").forEach((el) => { el.hidden = el.dataset.page !== page; });
+  document.querySelectorAll(".nav a[data-page]").forEach((a) => (a.dataset.page === page ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
+  const pg = document.querySelector(`.page[data-page="${page}"]`);
+  pg.querySelectorAll(".sous-page").forEach((el) => { el.hidden = el.dataset.sous !== sous; });
+  pg.querySelectorAll(".sous-onglets a").forEach((a) => (a.dataset.sous === sous ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
+  document.title = page === "accueil" ? TITRES.accueil : `${TITRES[sous || page]}, Plume`;
+  if (!fiches.length) return; // les données arrivent : on finira au chargement
+  routeCourante = route;
+  if (page === "explorer") { initExplorer(); if (sous === "cartographie") cartographie(); }
+  if (page === "plus" && sous === "registre") initRegistre();
+  if (depuisClic) {
+    scrollTo(0, 0);
+    (pg.querySelector(".titre-page") || $("#titre-hero"))?.focus({ preventScroll: true });
+    if (location.hash === "#q") $("#q").focus();
+  }
+}
+
+// =====================================================================
+// --- Explorer : la période d'abord, puis les statistiques et la carte ---
+// =====================================================================
+const explo = { pret: false, de: null, a: null, b0: null, b1: null };
+const entiere = () => explo.de === explo.b0 && explo.a === explo.b1;
+// période entière : toutes les fiches, datées ou non ; période choisie : les décès datés de ces années
+const lotPeriode = () => (entiere() ? fiches : fiches.filter((f) => { const y = annee(f); return y !== null && y >= explo.de && y <= explo.a; })).map(appliquer);
+const periodeTexte = () => (entiere() ? `Toutes les fiches, de ${explo.b0} à ${explo.b1}` : explo.de === explo.a ? `Décès de ${explo.de}` : `Décès de ${explo.de} à ${explo.a}`);
+function classerCommunes(lot) {
+  const m = new Map();
+  lot.forEach((f) => { const c = communeDe(f); if (c) (m.get(c) || m.set(c, []).get(c)).push(f); });
+  return [...m].sort((x, y) => y[1].length - x[1].length || x[0].localeCompare(y[0], "fr"));
+}
+function initExplorer() {
+  if (explo.pret) return;
+  explo.pret = true;
+  const parAn = compter(fiches, annee), dates = [...parAn.values()].reduce((s, n) => s + n, 0);
+  const fortes = [...parAn].filter(([, n]) => n >= dates / 100).map(([y]) => y); // les années qui pèsent au moins 1 % : sans les dates mal lues
+  explo.b0 = explo.de = Math.min(...fortes); explo.b1 = explo.a = Math.max(...fortes);
+  $("#explorer-periode").innerHTML = champPlage("explo", "Période des décès", "pde", "pa", explo.b0, explo.b1, "Année de début", "Année de fin", "");
+  brancherPlage("explo", "pde", "pa", explo.b0, explo.b1, 1, (de, a) => { explo.de = de; explo.a = a; majExplorer(); });
+  majExplorer();
+}
+function majExplorer() {
+  const lot = lotPeriode(), classees = classerCommunes(lot);
+  const [premiere, sesFiches] = classees[0] || ["", []];
+  $("#explorer-resume").textContent = `${periodeTexte()} : ${pluriel(lot.length, "fiche")}${premiere ? `. ${premiere} est la commune la plus présente (${sesFiches.length} fiches)` : ""}.`;
+  $("#stats-phrase").textContent = `${periodeTexte()}, comptées. Chaque commune a aussi les siennes, dans l’onglet Cartographie.`;
+  dessinerFrise();
+  $("#stats-corps").innerHTML = stats(lot);
+  carto.classees = classees; carto.page = 1;
+  tableauCommunes();
+  if (carto.carte) cartographie();
+  if (carto.choisie) detailCommune(carto.choisie);
+}
+
+// la frise : un mois par barre, sur la période choisie
+function dessinerFrise() {
+  const parMois = {}, parAn = {};
+  fiches.forEach((f) => {
+    const m = (f.date_deces || "").slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(m)) return;
+    parMois[m] = (parMois[m] || 0) + 1; parAn[m.slice(0, 4)] = (parAn[m.slice(0, 4)] || 0) + 1;
+  });
+  const annees = Array.from({ length: explo.a - explo.de + 1 }, (_, i) => explo.de + i);
+  const mois = annees.flatMap((y) => Array.from({ length: 12 }, (_, i) => `${y}-${String(i + 1).padStart(2, "0")}`));
+  const nb = (m) => parMois[m] || 0, max = Math.max(1, ...mois.map(nb)), total = mois.reduce((t, m) => t + nb(m), 0);
+  const nomMois = (m) => `${MOIS[+m.slice(5) - 1]} ${m.slice(0, 4)}`;
+  $("#frise-resume").textContent = `${total.toLocaleString("fr-FR")} décès datés ${explo.de === explo.a ? `en ${explo.de}` : `entre ${explo.de} et ${explo.a}`}. Chaque barre est un mois ; choisissez une année pour voir ses fiches.`;
+  const g = $("#frise-graphe");
+  g.classList.remove("vu");
+  g.style.setProperty("--n", mois.length);
+  g.innerHTML = `<p class="frise-valeur" id="frise-valeur" aria-hidden="true">Survolez, touchez ou parcourez les mois au clavier.</p>
+    <div class="barres" role="slider" tabindex="0" aria-label="Décès par mois, flèches gauche et droite pour parcourir" aria-valuemin="0" aria-valuemax="${mois.length - 1}" aria-valuenow="0" aria-valuetext="${nomMois(mois[0])} : ${nb(mois[0])} décès">
+    ${mois.map((m) => `<span class="barre-mois" style="--h:${(nb(m) / max).toFixed(3)}"></span>`).join("")}</div>
+    <div class="annees">${annees.map((y) => `<button type="button" class="annee" data-annee="${y}">${y}<span class="annee-n">${parAn[y] || 0} décès</span></button>`).join("")}</div>`;
+  const barres = g.querySelector(".barres");
+  const choisir = (i) => {
+    i = Math.max(0, Math.min(mois.length - 1, i));
+    g.querySelector(".actif")?.classList.remove("actif");
+    barres.children[i].classList.add("actif");
+    barres.setAttribute("aria-valuenow", i);
+    barres.setAttribute("aria-valuetext", `${nomMois(mois[i])} : ${nb(mois[i])} décès`);
+    $("#frise-valeur").innerHTML = `<strong>${nomMois(mois[i])}</strong> : ${nb(mois[i])} décès`;
+    return i;
+  };
+  let courant = 0;
+  const sous = (e) => { const r = barres.getBoundingClientRect(); return Math.floor(((e.clientX - r.left) / r.width) * mois.length); };
+  barres.addEventListener("pointermove", (e) => { courant = choisir(sous(e)); });
+  barres.addEventListener("pointerdown", (e) => { courant = choisir(sous(e)); });
+  barres.addEventListener("focus", () => { courant = choisir(courant); });
+  barres.addEventListener("keydown", (e) => {
+    const pas = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -12, PageUp: 12, Home: -1e4, End: 1e4 }[e.key];
+    if (pas) { e.preventDefault(); courant = choisir(courant + pas); }
+  });
+  $("#frise-tableau").innerHTML = `<div class="sr"><table><caption>Décès datés par mois et par année</caption>
+    <thead><tr><th scope="col">Année</th>${MOIS.map((m) => `<th scope="col">${m}</th>`).join("")}<th scope="col">Total</th></tr></thead>
+    <tbody>${annees.map((y) => `<tr><th scope="row">${y}</th>${MOIS.map((_, i) => `<td>${nb(`${y}-${String(i + 1).padStart(2, "0")}`)}</td>`).join("")}<td>${parAn[y] || 0}</td></tr>`).join("")}</tbody></table></div>`;
+  requestAnimationFrame(() => g.classList.add("vu"));
+}
+
+// --- la carte : OpenStreetMap par Leaflet, un cercle par commune (surface = nombre de décès) ---
+const carto = { carte: null, calque: null, choisie: null, marques: new Map(), classees: [], page: 1, cadre: false };
+const LON0 = 6.8, LAT0 = 47.5, KLON = Math.cos((LAT0 * Math.PI) / 180);
+const latlon = (c) => [LAT0 - c.y / 1000, LON0 + c.x / (KLON * 1000)]; // inverse de la projection de geographie.py
+function cartographie() {
+  const zone = $("#carte");
+  if (!zone) return;
+  const placees = carto.classees.map(([nom, l]) => [nom, l, resoudreCommune(nom)]).filter((x) => x[2]);
+  const total = placees.reduce((s, x) => s + x[1].length, 0);
+  if (!window.L) { // bibliothèque absente : l'ancienne carte dessinée, sans fond
+    dessinerCarte(placees.map(([nom, l]) => [nom, l.length]));
+    return;
+  }
+  if (!carto.carte) {
+    carto.carte = L.map(zone, { scrollWheelZoom: false, keyboard: false });
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© <a href=\"https://www.openstreetmap.org/copyright\">les contributeurs d’OpenStreetMap</a>" })
+      .on("tileerror", () => { $("#carte-legende").dataset.horsLigne = "1"; legendeCarte(); })
+      .addTo(carto.carte);
+    carto.calque = L.layerGroup().addTo(carto.carte);
+  }
+  carto.calque.clearLayers(); carto.marques.clear();
+  const max = placees[0]?.[1].length || 1;
+  for (const [nom, l, c] of placees.slice().reverse()) { // les petits cercles par-dessus les grands
+    const ch = chiffres(l);
+    const m = L.circleMarker(latlon(c), { radius: 4 + 22 * Math.sqrt(l.length / max), className: "cercle-commune", weight: 1.5 })
+      .bindTooltip(`${esc(nom)} : ${l.length} décès`)
+      .bindPopup(`<p class="popup-nom">${esc(nom)}</p><p>${l.length} décès${ch.moy !== null ? `, âge moyen ${ch.moy} ans` : ""}.</p>
+        <p><button type="button" class="lien-bouton" data-voir-commune="${esc(nom)}">Voir les fiches de cette commune</button></p>`)
+      .on("click", () => detailCommune(nom));
+    m.addTo(carto.calque); carto.marques.set(nom, m);
+  }
+  if (!carto.cadre && placees.length) {
+    carto.carte.fitBounds(L.latLngBounds(placees.slice(0, 30).map((x) => latlon(x[2]))), { padding: [24, 24] });
+    carto.cadre = true;
+  }
+  requestAnimationFrame(() => carto.carte.invalidateSize());
+  if (carto.choisie) carto.marques.get(carto.choisie)?.getElement()?.classList.add("choisi");
+  $("#carte-legende").dataset.total = total; $("#carte-legende").dataset.n = placees.length;
+  legendeCarte();
+}
+function legendeCarte() {
+  const l = $("#carte-legende");
+  l.textContent = `${(+l.dataset.total || 0).toLocaleString("fr-FR")} fiches placées sur ${l.dataset.n || 0} communes. La surface de chaque cercle suit le nombre de décès ; cliquez un cercle pour sa commune, ou utilisez le tableau sous la carte.`
+    + (l.dataset.horsLigne ? " Fond de carte indisponible sans connexion internet : les cercles restent justes." : "");
+}
+
+// le tableau des communes, sous la carte : la même information, au clavier, page par page
+function tableauCommunes() {
+  const zone = $("#communes-tableau");
+  if (!zone) return;
+  const liste = carto.classees, pages = Math.max(1, Math.ceil(liste.length / 20));
+  carto.page = Math.min(Math.max(1, carto.page), pages);
+  const debut = (carto.page - 1) * 20, lot = liste.slice(debut, debut + 20);
+  zone.innerHTML = `<div class="tableau-defile" tabindex="0" role="region" aria-labelledby="communes-cap"><table class="tableau-communes">
+    <caption id="communes-cap">${periodeTexte()} : décès par commune, de la plus présente à la moins présente</caption>
+    <thead><tr><th scope="col">Commune</th><th scope="col" class="num">Décès</th><th scope="col" class="num">Hommes</th><th scope="col" class="num">Femmes</th><th scope="col" class="num">Enfants</th><th scope="col" class="num">Âge moyen</th></tr></thead>
+    <tbody>${lot.map(([nom, l]) => { const c = chiffres(l); return `<tr${carto.choisie === nom ? ' class="choisie"' : ""}>
+      <th scope="row"><button type="button" class="lien-bouton" data-commune="${esc(nom)}">${esc(nom)}</button></th>
+      <td class="num">${c.n}</td><td class="num">${c.h}</td><td class="num">${c.f}</td><td class="num">${c.enfants}</td><td class="num">${c.moy ?? ""}</td></tr>`; }).join("")}</tbody>
+    </table></div><nav id="communes-pages" class="pagination" aria-label="Pages des communes"></nav>`;
+  pagination($("#communes-pages"), carto.page, pages, liste.length, debut, lot.length, "commune");
+}
+
+// le détail d'une commune, à côté de la carte : décès, hommes, femmes, enfants, âge, métier, situation
+const fichierCarte = (nom) => `images/cartes/${norm(nom).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}.jpg`;
+function detailCommune(nom, focus = false) {
+  carto.choisie = nom;
+  const lot = lotPeriode().filter((f) => communeDe(f) === nom), c = chiffres(lot);
+  carto.marques.forEach((m, n) => m.getElement()?.classList.toggle("choisi", n === nom));
+  document.querySelectorAll(".tableau-communes tbody tr").forEach((tr) => tr.classList.toggle("choisie", tr.querySelector("[data-commune]")?.dataset.commune === nom));
+  const ch = (t, v) => `<div><dt>${t}</dt><dd>${v}</dd></div>`;
+  const situations = Object.entries(SITUATIONS).map(([k, l]) => [l, lot.filter((f) => (k === "inconnu" ? !f.etat_civil : f.etat_civil === k)).length]).filter((x) => x[1]);
+  $("#cd-titre").textContent = nom;
+  $("#cd-corps").innerHTML = `
+    <figure class="cf-carte">
+      <img src="${fichierCarte(nom)}" alt="Carte postale ancienne de ${esc(nom)}" onerror="this.closest('figure').classList.add('provisoire')">
+      <div class="cf-provisoire" aria-hidden="true"><span class="cf-provisoire-nom">${esc(nom)}</span><span>Souvenir du Pays de Montbéliard</span></div>
+      <figcaption>Carte postale ancienne de ${esc(nom)}<span class="cf-attente"> : image provisoire, la vraie carte arrive bientôt</span>.</figcaption>
+    </figure>
+    <p class="cd-periode">${periodeTexte()}</p>
+    ${lot.length ? `<dl class="stat-chiffres cd-chiffres">
+      ${ch("décès", c.n)}${ch("hommes", c.h)}${ch("femmes", c.f)}${c.nd ? ch("sexe non déterminé", c.nd) : ""}
+      ${ch("enfants de moins de 15 ans", c.enfants)}${c.moy !== null ? ch("âge moyen au décès", `${c.moy} ans`) : ""}
+      ${c.metier ? ch("métier le plus fréquent", `${esc(c.metier[0])} (${c.metier[1]})`) : ""}
+    </dl>
+    ${blocBarres("Situation matrimoniale", situations)}
+    <p class="aide-champ">${NOTE_SEXE}</p>
+    <p><button type="button" class="bouton bouton-plein" data-voir-commune="${esc(nom)}">Voir les ${pluriel(c.n, "fiche")}</button></p>`
+    : `<p>Aucun décès à ${esc(nom)} sur cette période. Élargissez la période en haut de la page.</p>`}`;
+  if (focus) $("#cd-titre").focus();
+}
+function voirCommune(nom) { aller({ commune: nom, ...(entiere() ? {} : { de: explo.de, a: explo.a }) }); }
+
+// =====================================================================
+// --- fiche détaillée : tout, avec la relecture, l'historique et les pistes ailleurs ---
+// =====================================================================
+function ouvrirFiche(id, depuis) {
+  const base = fiches.find((x) => cle(x) === id), d = $("#fiche-detail");
+  if (!base || !d) return;
+  const f = appliquer(base), nom = [f.prenoms, f.nom].filter(Boolean).join(" ") || "Nom illisible";
+  const y0 = Math.max(0, (f.y_haut ?? 13) - 3), y1 = Math.min(100, (f.y_bas ?? 97) + 3);
+  const lignes = CHAMPS.map(([k, l]) => `<div class="ligne-fiche${f.incertain.includes(k) ? " est-incertain" : ""}"><dt>${l}</dt><dd><span class="valeur">${valeur(f, k)}${marque(f, k)}${provenance(f, k)}</span>${boutonProposer(f, k, l)}</dd></div>`).join("");
+  $("#fd-titre").textContent = nom;
+  $("#fd-corps").innerHTML = `
+    <div class="fd-tete">${badge(f)}<p class="source">Page ${f.source.vue} du registre (vue ${vueTxt(f.source.vue)}), ligne ${f.source.ligne ?? "sans numéro"}</p></div>
+    ${relue(f)}
+    ${f.y_haut != null ? `<div class="fd-extraits">
+      <figure class="source-extrait">${extrait(f, 0, 50, y0, y1, `Page de gauche du registre, ligne de ${nom}`)}<figcaption>Page de gauche</figcaption></figure>
+      <figure class="source-extrait">${extrait(f, 50, 100, y0, y1, `Page de droite du registre, suite de la ligne de ${nom}`)}<figcaption>Page de droite</figcaption></figure>
+    </div>` : ""}
+    <dl class="fd-champs">${lignes}</dl>
+    <details class="brut"><summary>Transcription complète de la ligne</summary><p>${abreger(f.transcription_brute)}</p></details>
+    <div class="actions">
+      <button type="button" class="bouton" data-agrandir-fiche="${id}">Ouvrir la page entière</button>
+      <button type="button" class="lien-bouton" data-epingler="${id}" aria-pressed="${carnet.has(id)}">${carnet.has(id) ? "Retirer de mon carnet" : "Épingler dans mon carnet"}</button>
+      ${ADMIN ? `<button type="button" class="lien-bouton" data-corriger="${id}">Corriger ou valider</button>` : ""}
+    </div>
+    <section class="fd-section" aria-labelledby="fd-hist"><h3 id="fd-hist">Historique de la fiche</h3>${historique(f)}</section>
+    <section class="fd-section" aria-labelledby="fd-ailleurs"><h3 id="fd-ailleurs">Cette personne apparaît peut-être aussi dans…</h3>${ailleurs(f)}</section>`;
+  if (!d.open) { d.retour = depuis; d.showModal(); }
+  d.querySelector(".tiroir-corps").scrollTop = 0;
+  $("#fd-titre").focus();
+}
+
+// --- pistes : les vrais fonds des Archives du Doubs, recherche pré-remplie ; jamais un document inventé ---
+const PORTAIL = "https://archives.doubs.fr/search/results?sort=relevance&mode=list&formUuid=";
+const FONDS = { etatcivil: "4d44dde5-4523-4384-a2da-c1169870f1b2", decennales: "9d7e6f78-5c07-424f-ad1a-ef371e694670", successions: "34159447-4567-4f9b-a44b-4dc5894ad2f4", cadastre: "e8978457-7836-44a9-882e-a7fd3d1df7c2", cartes: "8d00debb-01bb-4e55-a67e-6c3c9b036e52" };
+const portail = (fonds, champs) => PORTAIL + FONDS[fonds] + "&" + new URLSearchParams(champs);
+const NIVEAUX = { elevee: "élevée", moyenne: "moyenne", faible: "faible" };
+function ailleurs(f) {
+  const c = communeDe(f), y = annee(f), cartes = [];
+  const lien = (href, texte) => `<a href="${esc(href)}" target="_blank" rel="noopener">${texte}<span class="sr"> (portail des Archives du Doubs, nouvel onglet)</span></a>`;
+  const piste = (titre, niveau, texte, liens) => `<li class="piste"><div class="piste-tete"><h4>${titre}</h4><span class="certitude certitude-${niveau}">certitude ${NIVEAUX[niveau]}</span></div>${texte ? `<p>${texte}</p>` : ""}${liens}</li>`;
+  if (c) {
+    cartes.push(piste(`Acte de décès à l’état civil de ${esc(c)}`, "moyenne",
+      `Le décès est inscrit à l’état civil de la commune où il a eu lieu${y ? `, en ${y}` : ""} : le plus souvent celle du domicile.`,
+      `<p>${lien(portail("etatcivil", { "0-controlledAccessGeographicName": c }), `Consulter l’état civil de ${esc(c)}`)}</p>`
+      + (y ? `<p>${lien(portail("decennales", { "0-controlledAccessGeographicName": c, "1-date_begin": y, "1-date_end": y }), `Tables décennales de ${esc(c)} pour ${y}`)}</p>` : "")));
+    cartes.push(piste("Parcelle du domicile, cadastre napoléonien", "faible",
+      `Le plan de ${esc(c)} vers 1830 ; la parcelle de la maison n’est pas identifiée.`,
+      `<p>${lien(portail("cadastre", { "0-controlledAccessGeographicName": c }), "Ouvrir les plans du cadastre")}</p>`));
+  }
+  const autres = (parNom.get(cleNom(f)) || []).filter((o) => o._i !== f._i);
+  const premier = norm(f.prenoms).split(" ")[0];
+  const proches = autres.filter((o) => premier && norm(o.prenoms).split(" ")[0] === premier);
+  const candidats = (proches.length ? proches : autres).slice(0, 4);
+  cartes.push(piste("Autres tables du bureau de Montbéliard (successions, testaments, absences)", proches.length ? "moyenne" : "faible",
+    candidats.length ? `${pluriel(proches.length || autres.length, "candidat")} dans ce registre, au même nom${proches.length ? " et au même prénom" : " à l’oreille"}. Plume ne fusionne jamais deux fiches sans relecture.` : "Personne d’autre à ce nom dans ce registre.",
+    (candidats.length ? `<ul class="piste-liste">${candidats.map((o) => `<li><button type="button" class="lien-bouton" data-detail="${cle(o)}">${esc([o.nom, o.prenoms].filter(Boolean).join(" "))}${o.date_deces ? `, décès le ${dateLisible(o.date_deces)}` : ""}</button></li>`).join("")}</ul>` : "")
+    + `<p>${lien(portail("successions", { "0-controlledAccessGeographicName": "Montbéliard" }), "Les tables du bureau sur le portail")}</p>`));
+  if (c) cartes.push(piste(`Carte postale ancienne de ${esc(c)}`, "faible", "Le lieu où vivait la personne, pas la personne elle-même.",
+    `<p>${lien(portail("cartes", { "0-title-scopeAndContent": c }), "Ouvrir les cartes postales")}</p>`));
+  return `<ul class="pistes">${cartes.join("")}</ul><p class="aide-champ">Liens vers les recherches du portail des Archives départementales du Doubs, pré-remplies avec la commune et l’année. Une commune hors du Doubs n’y a pas d’état civil.</p>`;
+}
+
+// =====================================================================
+// --- Déchiffre-moi : un mot incertain, une lecture, un mot suivant ---
+// =====================================================================
+const GAUCHE = ["nom", "prenoms", "profession", "domicile", "age", "date_deces"];
+const OBJECTIF = 10;
+const lectures = JSON.parse(localStorage.getItem("plume-lectures") || "[]");
+const passes = new Set();
+let motCourant = null;
+const aujourdhui = () => new Date().toISOString().slice(0, 10);
+function tirerMot() {
+  const zone = $("#dechiffre-corps");
+  if (!zone) return;
+  const reste = [];
+  for (const f of fiches) if (f.y_haut != null && f.validation.statut === "a_verifier") for (const k of f.incertain) {
+    const id = `${cle(f)}|${k}`;
+    if (libelle(k) && k !== "heritiers" && !propositions[id] && !passes.has(id)) reste.push([f, k]); // les héritiers : une phrase, pas un mot
+  }
+  if (!reste.length) { motCourant = null; zone.innerHTML = `<div class="dechiffre-carte"><p><strong>Plus aucun mot à déchiffrer pour l’instant : merci !</strong></p></div>`; return; }
+  const [f, k] = reste[Math.floor(Math.random() * reste.length)];
+  motCourant = [f, k];
+  const gauche = GAUCHE.includes(k), lu = f[k] == null || f[k] === "" ? "rien" : k === "etat_civil" ? ETAT_CIVIL[f[k]] || f[k] : f[k];
+  const nom = [f.prenoms, f.nom].filter(Boolean).join(" ") || "nom illisible";
+  zone.innerHTML = `<div class="dechiffre-carte">
+      <p class="dechiffre-champ">Champ « ${libelle(k).toLowerCase()} », fiche de ${esc(nom)}, page ${f.source.vue} ligne ${f.source.ligne ?? "sans numéro"}</p>
+      <figure class="dechiffre-extrait">${extrait(f, gauche ? 0 : 50, gauche ? 50 : 100, Math.max(0, f.y_haut - 3), Math.min(100, f.y_bas + 3), `Ligne du registre où se trouve le champ ${libelle(k).toLowerCase()} à déchiffrer`)}
+        <figcaption>${gauche ? "Page de gauche" : "Page de droite"} du registre. La bande marque la ligne.</figcaption></figure>
+      <form id="dechiffre-form" class="dechiffre-form" novalidate>
+        <label for="dechiffre-saisie" id="dechiffre-mot">Que lisez-vous ?</label>
+        <div class="champ-ligne">
+          <input id="dechiffre-saisie" type="text" autocomplete="off" spellcheck="false" placeholder="Votre lecture" aria-describedby="dechiffre-erreur">
+          <button type="submit" class="bouton bouton-plein">Envoyer ma lecture</button>
+        </div>
+        <p id="dechiffre-erreur" class="erreur" hidden></p>
+        <p><button type="button" class="lien-bouton" data-meme>Je lis la même chose que l’IA : « ${esc(lu)} »</button></p>
+        <div class="dechiffre-actions">
+          <button type="button" class="bouton" data-sais-pas>Je ne sais pas</button>
+          <button type="button" class="bouton" data-autre-mot>Passer</button>
+        </div>
+      </form>
+    </div>
+    <p class="dechiffre-progres">Il reste ${reste.length.toLocaleString("fr-FR")} lecture${reste.length > 1 ? "s" : ""} incertaine${reste.length > 1 ? "s" : ""} à vérifier dans le registre.</p>`;
+}
+function lire(valeur, meme) {
+  const [f, k] = motCourant, id = cle(f), pseudo = $("#pseudo")?.value.trim() || "";
+  if (pseudo) localStorage.setItem("serdux-nom", pseudo);
+  lectures.push({ id, champ: k, valeur, ia: f[k] ?? null, meme, pseudo: pseudo || "Visiteur", le: aujourdhui(), envoyee: false });
+  propositions[`${id}|${k}`] = { valeur, le: aujourdhui() };
+  localStorage.setItem("plume-lectures", JSON.stringify(lectures));
+  localStorage.setItem("original-propositions", JSON.stringify(propositions));
+  $("#dechiffre-annonce").textContent = `Merci, lecture « ${valeur} » enregistrée. Mot suivant.`;
+  tirerMot(); majProgres();
+  $("#dechiffre-saisie")?.focus();
+}
+function majProgres() {
+  const n = lectures.filter((l) => l.le === aujourdhui()).length, attente = lectures.filter((l) => !l.envoyee).length;
+  if (!$("#progres-n")) return;
+  $("#progres-n").textContent = n;
+  const b = $("#progres-barre");
+  b.setAttribute("aria-valuenow", Math.min(n, OBJECTIF));
+  b.firstElementChild.style.setProperty("--w", Math.min(1, n / OBJECTIF).toFixed(3));
+  $("#progres-objectif").textContent = n >= OBJECTIF ? "Objectif du jour atteint : merci !" : `Objectif du jour : ${OBJECTIF} mots, encore ${OBJECTIF - n}.`;
+  $("#progres-reste").textContent = attente ? `${pluriel(attente, "lecture")} en attente d’envoi aux relecteurs.` : lectures.length ? "Toutes vos lectures ont été envoyées." : "Vos lectures restent dans ce navigateur jusqu’à leur envoi.";
+  $("#envoyer-lectures").disabled = !attente;
+}
+// une seule demande GitHub pour un lot de lectures (40 au plus, la limite d'une adresse)
+function envoyerLectures() {
+  const lot = lectures.filter((l) => !l.envoyee).slice(0, 40);
+  if (!lot.length) return;
+  const corps = ["Lectures proposées depuis Déchiffre-moi (registre 15Q375) :", "",
+    ...lot.map((l) => `- ${l.id} ${l.champ} : « ${l.valeur} »${l.meme ? " (même lecture que l’IA)" : ` (l’IA avait lu « ${l.ia ?? "rien"} »)`}, par ${l.pseudo}, le ${l.le}`)].join("\n");
+  window.open(`${DEPOT}/issues/new?title=${encodeURIComponent(`Déchiffre-moi : ${pluriel(lot.length, "lecture")}`)}&body=${encodeURIComponent(corps)}`, "_blank", "noopener");
+  lot.forEach((l) => { l.envoyee = true; });
+  localStorage.setItem("plume-lectures", JSON.stringify(lectures));
+  majProgres();
+  $("#dechiffre-annonce").textContent = "Vos lectures se sont ouvertes dans GitHub : validez la demande là-bas pour les envoyer aux relecteurs.";
+}
+
+// =====================================================================
+// --- Pour aller plus loin, Registre : chaque page du registre, sa transcription et son scan ---
+// =====================================================================
+const reg = { pret: false, vues: [], vue: null, lot: [] };
+function initRegistre() {
+  if (reg.pret) return;
+  reg.pret = true;
+  const n = compter(fiches, (f) => f.source.vue);
+  reg.vues = [...n.keys()].sort((x, y) => x - y);
+  $("#reg-vue").innerHTML = reg.vues.map((v) => `<option value="${v}">Page ${v} (${pluriel(n.get(v), "ligne")})</option>`).join("");
+  montrerRegistre(reg.vues[0]);
+}
+function montrerRegistre(v) {
+  reg.vue = v;
+  reg.lot = fiches.filter((f) => f.source.vue === v).map(appliquer).sort((x, y) => (x.source.ligne ?? 999) - (y.source.ligne ?? 999));
+  const i = reg.vues.indexOf(v);
+  $("#reg-vue").value = v;
+  $("#reg-prec").disabled = i <= 0;
+  $("#reg-suiv").disabled = i >= reg.vues.length - 1;
+  $("#reg-table").innerHTML = tableau(reg.lot, true, false);
+  const img = $("#reg-image");
+  img.src = `images/15Q375_${vueTxt(v)}.jpg`;
+  img.alt = `Double page ${v} du registre 15Q375`;
+  $("#reg-bande").hidden = true;
+  $("#reg-legende").textContent = `Page ${v} du registre 15Q375, ${pluriel(reg.lot.length, "ligne")} transcrite${reg.lot.length > 1 ? "s" : ""}. Choisissez une ligne pour la marquer sur le scan, ou ouvrez la page en grand.`;
+}
+function marquerLigne(id) {
+  const f = reg.lot.find((x) => cle(x) === id), bande = $("#reg-bande");
+  document.querySelectorAll("#reg-table tr.choisie").forEach((tr) => tr.classList.remove("choisie"));
+  document.querySelector(`#reg-table [data-ligne-registre="${id}"]`)?.classList.add("choisie");
+  if (!f || f.y_haut == null) { bande.hidden = true; return; }
+  bande.style.top = f.y_haut + "%"; bande.style.height = (f.y_bas - f.y_haut) + "%"; bande.hidden = false;
+  $("#reg-legende").textContent = `Ligne ${f.source.ligne ?? ""} de ${[f.prenoms, f.nom].filter(Boolean).join(" ") || "nom illisible"} marquée sur le scan.`;
+}
+
+// =====================================================================
+// --- connexion de démonstration (administrateur, visiteur) ---
+// shortcut: comptes et empreintes dans le code, contournable par qui lit le script ; une vraie base avec mots de passe côté serveur viendra avec l'hébergement.
+// =====================================================================
+const COMPTES = { admin: { role: "admin", nom: "Administrateur", h: "g179txyr4v" }, visiteur: { role: "visiteur", nom: "Visiteur", h: "m98vrucovv" } };
+function empreinte(s, graine = 15) { // cyrb53 : empreinte rapide, pas un chiffrement
+  let h1 = 0xdeadbeef ^ graine, h2 = 0x41c6ce57 ^ graine;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+function session() { try { return JSON.parse(localStorage.getItem("plume-session")); } catch { return null; } }
+if (ADMIN && session()?.role !== "admin") location.replace("index.html?connexion=1");
+function majUtilisateur() {
+  const s = session(), b = $("#utilisateur-nom");
+  if (b) b.textContent = s ? s.nom : "Connexion";
+}
+function ouvrirConnexion(depuis, motif = "") {
+  const d = $("#connexion");
+  if (!d) return;
+  const s = session();
+  $("#cx-form").hidden = !!s; $("#cx-session").hidden = !s;
+  $("#cx-motif").textContent = motif; $("#cx-motif").hidden = !motif;
+  $("#cx-erreur").hidden = true;
+  if (s) {
+    $("#cx-qui").textContent = `Vous êtes connecté avec le compte ${s.id} (${s.role === "admin" ? "administrateur : relecture et validation des fiches" : "visiteur"}).`;
+    $("#cx-admin").hidden = s.role !== "admin";
+  }
+  if (!d.open) { d.retour = depuis; d.showModal(); }
+  (s ? $("#cx-session-titre") : $("#cx-id")).focus();
+}
+function connecter(e) {
+  e.preventDefault();
+  const id = $("#cx-id").value.trim().toLowerCase(), mdp = $("#cx-mdp").value, compte = COMPTES[id], err = $("#cx-erreur");
+  if (!compte || empreinte(`${id}:${mdp}`) !== compte.h) {
+    err.textContent = !id || !mdp ? "Écrivez l’identifiant et le mot de passe." : "Identifiant ou mot de passe incorrect.";
+    err.hidden = false;
+    $("#cx-id").setAttribute("aria-invalid", "true"); $("#cx-mdp").setAttribute("aria-invalid", "true");
+    return (!id ? $("#cx-id") : $("#cx-mdp")).focus();
+  }
+  $("#cx-id").removeAttribute("aria-invalid"); $("#cx-mdp").removeAttribute("aria-invalid");
+  $("#cx-mdp").value = "";
+  localStorage.setItem("plume-session", JSON.stringify({ id, role: compte.role, nom: compte.nom }));
+  majUtilisateur();
+  ouvrirConnexion();
+}
+
+// =====================================================================
+// --- branchements Plume ---
+// =====================================================================
+function brancherPlume() {
+  window.addEventListener("hashchange", () => router(true));
+  router();
+  majUtilisateur();
+
+  // recherche de l'en-tête : sur petit écran, la loupe ouvre d'abord le champ
+  const ft = $("#recherche-tete");
+  ft?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const champ = $("#q-tete"), q = champ.value.trim();
+    if (!ft.classList.contains("ouverte") && getComputedStyle(champ).display === "none") { ft.classList.add("ouverte"); $("#loupe-tete").setAttribute("aria-expanded", "true"); return champ.focus(); }
+    if (!q) return champ.focus();
+    champ.value = "";
+    ft.classList.remove("ouverte"); $("#loupe-tete").setAttribute("aria-expanded", "false");
+    aller({ q });
+  });
+  ft?.addEventListener("keydown", (e) => { if (e.key === "Escape" && ft.classList.contains("ouverte")) { ft.classList.remove("ouverte"); $("#loupe-tete").setAttribute("aria-expanded", "false"); $("#loupe-tete").focus(); } });
+  $("#lien-carnet")?.addEventListener("click", (e) => { e.preventDefault(); aller({ carnet: "1" }); });
+
+  // connexion
+  $("#utilisateur")?.addEventListener("click", (e) => ouvrirConnexion(e.currentTarget));
+  $("#cx-form")?.addEventListener("submit", connecter);
+  $("#cx-annuler")?.addEventListener("click", () => $("#connexion").close());
+  $("#cx-fermer")?.addEventListener("click", () => $("#connexion").close());
+  $("#cx-sortir")?.addEventListener("click", () => { localStorage.removeItem("plume-session"); majUtilisateur(); ouvrirConnexion(); });
+  $("#connexion")?.addEventListener("close", () => $("#connexion").retour?.focus());
+  $("#admin-sortir")?.addEventListener("click", () => { localStorage.removeItem("plume-session"); location.href = "index.html"; });
+
+  // fiche détaillée
+  const fd = $("#fiche-detail");
+  fd?.addEventListener("click", (e) => {
+    if (e.target === fd || e.target.closest("#fd-fermer")) return fd.close();
+    const prop = e.target.closest("[data-proposer]");
+    if (prop) return ouvrirProposition(prop.dataset.proposer, prop.dataset.champ, prop);
+    const epi = e.target.closest("[data-epingler]");
+    if (epi) return epingler(epi);
+    const det = e.target.closest("[data-detail]");
+    if (det) return ouvrirFiche(det.dataset.detail);
+    const ag = e.target.closest("[data-agrandir-fiche]");
+    if (ag) return ouvrirVue(appliquer(fiches.find((f) => cle(f) === ag.dataset.agrandirFiche)), ag);
+    const corr = e.target.closest("[data-corriger]");
+    if (corr) { fd.close(); return ouvrirEdition(corr.dataset.corriger, corr); }
+  });
+  fd?.addEventListener("close", () => {
+    if ($("#liste")?.children.length && resultats.length) { const y = scrollY; afficherPage(); scrollTo(0, y); } // carnet et propositions à jour dans la liste
+    const id = $("#fd-corps [data-epingler]")?.dataset.epingler;
+    (document.querySelector(`#liste [data-detail="${id}"]`) || fd.retour)?.focus();
+  });
+
+  // Explorer
+  $("#frise-graphe")?.addEventListener("click", (e) => { const b = e.target.closest("[data-annee]"); if (b) aller({ de: b.dataset.annee, a: b.dataset.annee }); });
+  $("#carte")?.addEventListener("click", (e) => {
+    const v = e.target.closest("[data-voir-commune]");
+    if (v) return voirCommune(v.dataset.voirCommune);
+    const b = e.target.closest("[data-commune]");
+    if (b) { e.preventDefault(); detailCommune(b.dataset.commune, true); }
+  });
+  $("#commune-detail")?.addEventListener("click", (e) => { const v = e.target.closest("[data-voir-commune]"); if (v) voirCommune(v.dataset.voirCommune); });
+  const ct = $("#communes-tableau");
+  ct?.addEventListener("click", (e) => { const b = e.target.closest("[data-commune]"); if (b) detailCommune(b.dataset.commune, true); });
+  brancherPages(ct, (n) => { carto.page = n; tableauCommunes(); $("#communes-cap")?.scrollIntoView({ block: "nearest" }); $("#communes-pages-n")?.focus(); });
+
+  // Déchiffre-moi
+  const dz = $("#dechiffre-corps");
+  if (dz) {
+    dz.insertAdjacentHTML("afterend", `<p id="dechiffre-annonce" class="sr" role="status" aria-live="polite"></p>`);
+    $("#pseudo").value = localStorage.getItem("serdux-nom") || "";
+    dz.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const v = $("#dechiffre-saisie").value.trim(), err = $("#dechiffre-erreur");
+      if (!v) { err.textContent = "Écrivez ce que vous lisez, ou choisissez « Je ne sais pas »."; err.hidden = false; $("#dechiffre-saisie").setAttribute("aria-invalid", "true"); return $("#dechiffre-saisie").focus(); }
+      lire(v, norm(v) === norm(motCourant[0][motCourant[1]]));
+    });
+    dz.addEventListener("click", (e) => {
+      if (!motCourant) return;
+      const [f, k] = motCourant;
+      if (e.target.closest("[data-meme]")) return lire(String(f[k] ?? ""), true);
+      if (e.target.closest("[data-sais-pas], [data-autre-mot]")) {
+        passes.add(`${cle(f)}|${k}`);
+        $("#dechiffre-annonce").textContent = "Mot passé. Voici le suivant.";
+        tirerMot();
+        $("#dechiffre-saisie")?.focus();
+      }
+    });
+    $("#envoyer-lectures").addEventListener("click", envoyerLectures);
+  }
+
+  // Registre page par page
+  $("#reg-vue")?.addEventListener("change", (e) => montrerRegistre(+e.target.value));
+  $("#reg-prec")?.addEventListener("click", () => montrerRegistre(reg.vues[reg.vues.indexOf(reg.vue) - 1]));
+  $("#reg-suiv")?.addEventListener("click", () => montrerRegistre(reg.vues[reg.vues.indexOf(reg.vue) + 1]));
+  $("#reg-export")?.addEventListener("click", () => exporter("csv", reg.lot, `page-${reg.vue}`));
+  $("#reg-agrandir")?.addEventListener("click", (e) => ouvrirVue({ source: { vue: reg.vue, ligne: null }, y_haut: null }, e.currentTarget));
+  $("#reg-agrandir")?.insertAdjacentHTML("beforeend", `<span id="reg-bande" class="extrait-bande reg-bande" hidden></span>`);
+  $("#reg-table")?.addEventListener("click", (e) => {
+    const voir = e.target.closest("[data-voir]");
+    if (voir) return ouvrirVue(reg.lot.find((f) => cle(f) === voir.dataset.voir), voir);
+    const tr = e.target.closest("tr[data-ligne-registre]");
+    if (tr) marquerLigne(tr.dataset.ligneRegistre);
+  });
 }

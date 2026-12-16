@@ -1,6 +1,25 @@
-# Original, interface de recherche
+# Plume, interface de recherche
 
-Recherche dans la table des successions et absences du bureau de l'Enregistrement de Montbéliard (cote 15Q375), transcrite par une IA de vision. Site statique (HTML, CSS, JavaScript natif), sans serveur ni dépendance : il se publie tel quel sur GitHub Pages.
+Recherche dans la table des successions et absences du bureau de l'Enregistrement de Montbéliard (cote 15Q375), transcrite par une IA de vision. Site statique (HTML, CSS, JavaScript natif), sans serveur : il se publie tel quel sur GitHub Pages. Seule bibliothèque : Leaflet 1.9.4 (carte), copiée dans `vendor/leaflet/` (licence BSD) ; le fond de carte OpenStreetMap demande internet, le reste marche hors ligne.
+
+## Plume en un coup d'œil
+
+- **En-tête** : Accueil, Explorer (Statistiques, Cartographie), Déchiffre-moi, Pour aller plus loin (Registre, Méthode) ; une recherche rapide ; à droite la loupe, le carnet (fiches épinglées), « Aa » (gros caractères, mode sombre, contraste élevé, lecture facilitée) et « Connexion ». L'onglet est dans l'adresse (`#/explorer/cartographie`), la recherche aussi (`?q=Amey`).
+- **Accueil** : la recherche et ses filtres, puis « Du manuscrit à la fiche, en trois temps ». Les résultats s'affichent dessous, **20, 40 ou 80 par page**, en liste, tableau ou grille, triés par pertinence, nom (A à Z, Z à A), date, âge, commune ou ordre du registre.
+- **Fiche détaillée** : tous les champs avec « Proposer une correction », la mention « Relue par … le … », l'historique complet (chaque validation ou correction, avec qui, quand et quels champs), et « Cette personne apparaît peut-être aussi dans… » : état civil et tables décennales de la commune, cadastre napoléonien, cartes postales (recherches pré-remplies du portail des Archives du Doubs), et les homonymes du registre, jamais fusionnés. Chaque piste a un niveau de certitude.
+- **Explorer** : on fixe d'abord la période ; tout l'onglet la suit. Statistiques : la frise des décès mois par mois et « Ce que disent les fiches » (qui, quand, métiers et familles). Cartographie : carte OpenStreetMap, un cercle par commune ; un clic donne, sur la période, les décès, hommes, femmes, enfants (moins de 15 ans), l'âge moyen, le métier le plus fréquent, la situation matrimoniale et la carte postale ; le tableau des communes dessous offre la même chose au clavier.
+- **Hommes et femmes** : le registre n'écrit pas le sexe. Il est déduit de la situation (veuf, veuve), du prénom puis du métier au féminin ; 94 % des fiches sont déterminées, les autres comptées « non déterminé ».
+- **Déchiffre-moi** : un mot incertain à la fois, sur l'extrait du registre ; « Envoyer ma lecture », « Je lis la même chose que l'IA », « Je ne sais pas », « Passer » ; progrès du jour (objectif 10 mots) ; les lectures partent ensemble aux relecteurs dans un ticket GitHub.
+- **Pour aller plus loin** : le registre page par page (tableau et scan, ligne marquée sur l'image, export CSV de la page) ; la méthode en 6 étapes, la précision mesurée champ par champ (pages 002 et 003 relues : 90,5 % hors héritiers) et le simulateur de coût.
+
+## Connexion de démonstration
+
+| Compte | Identifiant | Mot de passe | Accès |
+|---|---|---|---|
+| Administrateur | `admin` | `Plume-Relecture-2026` | site public + espace de relecture (`admin.html`) : corriger, valider, importer et télécharger les corrections |
+| Visiteur | `visiteur` | `Plume-Visite-2026` | site public |
+
+C'est une démonstration : les empreintes des mots de passe sont dans `app.js`, et quelqu'un qui lit le code peut contourner la connexion. Une vraie base de données, avec les mots de passe vérifiés côté serveur, la remplacera à l'hébergement. Sans session administrateur, `admin.html` renvoie vers la connexion.
 
 ## Voir le site en local
 
