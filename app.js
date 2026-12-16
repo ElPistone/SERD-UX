@@ -1444,8 +1444,9 @@ function ouvrirCommune(nom, depuis) {
   $("#cf-titre").textContent = nom;
   $("#cf-corps").innerHTML = `
     <figure class="cf-carte">
-      <img src="${fichierCarte(nom)}" alt="Carte postale ancienne de ${esc(nom)}" onerror="this.closest('figure').hidden = true">
-      <figcaption>Carte postale ancienne de ${esc(nom)}.</figcaption>
+      <img src="${fichierCarte(nom)}" alt="Carte postale ancienne de ${esc(nom)}" onerror="this.closest('figure').classList.add('provisoire')">
+      <div class="cf-provisoire" aria-hidden="true"><span class="cf-provisoire-nom">${esc(nom)}</span><span>Souvenir du Pays de Montbéliard</span></div>
+      <figcaption>Carte postale ancienne de ${esc(nom)}<span class="cf-attente"> : image provisoire, la vraie carte arrive bientôt</span>.</figcaption>
     </figure>
     <p class="cf-rang">${communeOuverte >= 0 ? `${communeOuverte + 1}<sup>${communeOuverte ? "e" : "re"}</sup> commune la plus présente (sur ${communesClassees.length} lieux cités)` : ""}${km !== Infinity && km > 0.5 ? `, à ${Math.round(km)} km de Montbéliard` : ""}. ${pct(lot.length, fiches.length)} des fiches du registre.</p>
     <p><button type="button" class="bouton bouton-plein" data-voir-commune="${esc(nom)}">Voir les ${pluriel(lot.length, "fiche")}</button></p>

@@ -523,3 +523,10 @@ html.espace p { margin-block-end: 0.6em; }
 .panneau-filtres .aide-champ { color: var(--color-ink-2); }
 @media (max-width: 40rem) { .acces { width: 100%; } .acces-menu { position: static; width: 100%; margin-top: var(--space-2xs); } }
 .hero .micro { background: transparent; border-color: var(--hero-doux); color: var(--hero-texte); } .hero .micro:hover { border-color: var(--hero-texte); }
+/* emplacement de la carte postale tant que l'image de la commune n'est pas déposée */
+.cf-provisoire, .cf-attente { display: none; }
+.cf-carte.provisoire img { display: none; }
+.cf-carte.provisoire .cf-provisoire { display: grid; place-content: center; gap: var(--space-xs); aspect-ratio: 3 / 2; padding: var(--space-lg); text-align: center;
+  background: var(--color-paper-2); border: var(--rule-hair) solid var(--color-card-edge); outline: 6px solid var(--color-card); outline-offset: -12px; color: var(--color-ink-2); font-size: var(--text-sm); }
+.cf-carte.provisoire .cf-provisoire-nom { font-family: var(--font-display); font-size: var(--text-3xl); font-weight: var(--display-weight); color: var(--color-ink); overflow-wrap: break-word; min-width: 0; }
+.cf-carte.provisoire .cf-attente { display: inline; }
