@@ -7,7 +7,7 @@
 <meta name="description" content="Original rend consultables les tables des successions et absences du bureau de l’Enregistrement de Montbéliard (cote 15Q375) : chaque nom, chaque date, relié à la page d’origine.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="styles.css?v=11">
+<link rel="stylesheet" href="styles.css?v=12">
 </head>
 <body class="public">
 <a class="evitement" href="#q">Aller à la recherche</a>
@@ -20,10 +20,21 @@
         <li><a href="#methode">La méthode</a></li>
         <li><a href="#frise">Les décès</a></li>
         <li><a href="#communes">La carte</a></li>
+        <li><a href="#stats">Statistiques</a></li>
         <li><a href="#lecture">Aide à la lecture</a></li>
+        <li><a href="#dechiffre">Déchiffre-moi</a></li>
+        <li><a href="?carnet=1">Mon carnet<span id="carnet-n"></span></a></li>
       </ul>
     </nav>
-    <button type="button" id="taille" class="taille" aria-pressed="false">Gros caractères</button>
+    <details class="acces" id="acces">
+      <summary>Affichage</summary>
+      <div class="acces-menu" role="group" aria-label="Réglages d’affichage">
+        <button type="button" id="taille" class="acces-choix" aria-pressed="false">Gros caractères</button>
+        <button type="button" class="acces-choix" data-reglage="sombre" aria-pressed="false">Mode sombre</button>
+        <button type="button" class="acces-choix" data-reglage="contraste" aria-pressed="false">Contraste élevé</button>
+        <button type="button" class="acces-choix" data-reglage="espace" aria-pressed="false">Lecture facilitée (dyslexie)</button>
+      </div>
+    </details>
   </div>
 </header>
 
@@ -38,12 +49,14 @@
             <label for="q">Nom, prénom ou commune</label>
             <div class="champ-ligne">
               <input id="q" name="q" type="search" list="liste-noms" autocomplete="off" spellcheck="false" placeholder="Ablitzer, Mettetal, Audincourt…" aria-describedby="aide-q">
+              <button type="button" id="micro" class="bouton micro" aria-pressed="false" hidden><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="5.5" y="1.5" width="5" height="8.5" rx="2.5"/><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2.5"/></svg><span class="sr">Dicter un nom</span></button>
               <button class="bouton bouton-plein" type="submit">Chercher</button>
             </div>
             <p id="aide-q" class="aide-champ">Les fautes d’orthographe sont tolérées : « Amstutz » trouve aussi « Amstoutz ».</p>
+            <p id="micro-etat" class="aide-champ" role="status" aria-live="polite"></p>
           </div>
           <details class="affiner">
-            <summary id="filtres-resume">Filtres : statut, commune, métier, période, âge</summary>
+            <summary id="filtres-resume">Filtres : statut, situation, commune, métier, période, âge</summary>
             <div id="panneau-filtres" class="panneau-filtres"></div>
           </details>
           <datalist id="liste-noms"></datalist>
@@ -85,9 +98,11 @@
           </select>
         </div>
         <button type="button" id="export" class="lien-bouton">Exporter en CSV</button>
+        <button type="button" id="export-json" class="lien-bouton">Exporter en JSON</button>
       </div>
     </div>
     <div id="filtres" class="filtres" hidden></div>
+    <p id="legende" class="legende"></p>
     <p id="message" class="message" role="status" aria-live="polite"></p>
     <p class="avertissement"><strong>Transcription automatique, à vérifier.</strong> Les fiches « À vérifier » ont été lues par une IA : comparez-les avec l’image du registre avant de les citer. Une <svg class="doute-icone" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="7"/><path d="M6.1 6.2a1.9 1.9 0 1 1 2.7 1.7c-.5.3-.8.6-.8 1.2v.5M8 11.4v.2"/></svg> marque une lecture incertaine.</p>
     <div class="resultats-corps">
@@ -128,6 +143,13 @@
           <p>Chaque fiche ouvre la page manuscrite d’où elle vient. Les relecteurs corrigent et valident dans l’espace de relecture.</p>
         </li>
       </ol>
+      <div class="simulateur">
+        <h3>Et pour toute la série ?</h3>
+        <label for="sim-pages">Nombre de doubles pages à lire : <output id="sim-n" for="sim-pages">155</output></label>
+        <input id="sim-pages" type="range" min="100" max="20000" step="100" value="200">
+        <dl id="sim-resultat" class="sim-resultat"></dl>
+        <p class="aide-champ">Calculé avec ce que ce registre a vraiment coûté : 13,74 $ pour 154 doubles pages en lecture groupée, 0,18 $ et environ 50 secondes par double page en lecture directe. Relecture humaine non comprise.</p>
+      </div>
     </section>
 
     <section id="frise" tabindex="-1" class="frise conteneur" aria-labelledby="titre-frise">
@@ -135,6 +157,12 @@
       <p id="frise-resume" class="section-phrase">Chaque barre est un mois.</p>
       <div id="frise-graphe" class="frise-graphe"></div>
       <div id="frise-tableau"></div>
+    </section>
+
+    <section id="stats" tabindex="-1" class="stats conteneur" aria-labelledby="titre-stats">
+      <h2 id="titre-stats" class="titre-section">Ce que disent les fiches</h2>
+      <p class="section-phrase">Toutes les fiches du registre, comptées. Chaque commune a aussi les siennes : cliquez-la sur la carte.</p>
+      <div id="stats-corps"></div>
     </section>
 
     <section id="communes" tabindex="-1" class="communes conteneur" aria-labelledby="titre-communes">
@@ -146,6 +174,7 @@
         </figure>
         <div>
           <h3 class="communes-sous-titre">Les dix communes les plus présentes</h3>
+          <p class="aide-champ">Cliquez une commune pour sa carte postale ancienne et ses statistiques.</p>
           <ol id="communes-liste" class="communes-liste"></ol>
         </div>
       </div>
@@ -176,6 +205,12 @@
       </div>
     </section>
 
+    <section id="dechiffre" tabindex="-1" class="dechiffre conteneur" aria-labelledby="titre-dechiffre">
+      <h2 id="titre-dechiffre" class="titre-section">Déchiffre-moi</h2>
+      <p class="section-phrase">Un mot que l’IA n’a pas su lire avec certitude. Une minute suffit : regardez la ligne et dites ce que vous lisez.</p>
+      <div id="dechiffre-corps"></div>
+    </section>
+
     <section class="appel conteneur" aria-labelledby="titre-appel">
       <h2 id="titre-appel" class="titre-section">Le registre suivant attend</h2>
       <p class="section-phrase">La série Q couvre 1824 à 1968. La même chaîne peut lire chaque table, une à une.</p>
@@ -191,6 +226,18 @@
     <p><a href="admin.html">Espace de relecture (réservé à l’équipe de relecture)</a></p>
   </div>
 </footer>
+
+<dialog id="commune-fiche" class="tiroir" aria-labelledby="cf-titre">
+  <div class="tiroir-tete">
+    <h2 id="cf-titre" tabindex="-1">Commune</h2>
+    <button type="button" class="bouton" id="cf-fermer">Fermer</button>
+  </div>
+  <div class="tiroir-corps"><div id="cf-corps"></div></div>
+  <div class="tiroir-pied">
+    <button type="button" class="bouton" id="cf-prec">Commune précédente</button>
+    <button type="button" class="bouton" id="cf-suiv">Commune suivante</button>
+  </div>
+</dialog>
 
 <dialog id="visionneuse" class="visionneuse" aria-labelledby="vis-titre">
   <div class="vis-barre">
@@ -233,6 +280,6 @@
 
 <script src="data/index.js?v=11" defer></script>
 <script src="data/geo.js?v=11" defer></script>
-<script src="app.js?v=11" defer></script>
+<script src="app.js?v=12" defer></script>
 </body>
 </html>

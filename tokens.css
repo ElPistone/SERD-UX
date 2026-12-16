@@ -31,3 +31,34 @@
   --shadow-card: 0 0 0 1px oklch(30% 0.03 55 / 0.05), 0.5px 1px 1px oklch(30% 0.03 55 / 0.08), 3px 8px 14px -6px oklch(30% 0.03 55 / 0.14), 14px 36px 64px -28px oklch(30% 0.03 55 / 0.3);
   --tracking-display: -0.018em; --tracking-statement: -0.022em; --display-weight: 300; --statement-weight: 300; --serif-small: 400;
 }
+/* réglages d'affichage choisis par le visiteur : mode sombre, contraste élevé (contrastes AA vérifiés) */
+html.sombre {
+  color-scheme: dark;
+  --color-paper: #191512; --color-paper-2: #221d19; --color-paper-3: #2c2621;
+  --color-ink: #f1ebe0; --color-ink-2: #d4cabb; --color-muted: #bcb1a2; --color-rule: #4a4038;
+  --color-card: #221d19; --color-card-edge: #4a4038;
+  --color-accent: #eea397; --color-accent-ink: #191512; --color-focus: #9cc3ec;
+  --color-doute: #e8b86e; --color-error: #f4958b; --color-success: #92d3b0;
+  --color-action: #f1ebe0; --color-action-ink: #191512; --color-action-hover: #d4cabb;
+  --fond-a-verifier: #4a3a1c; --fond-valide: #1f3a2b;
+  --ink-hero: #100d0b; --hero-ligne: #4a4038;
+}
+html.contraste {
+  --color-paper: #ffffff; --color-paper-2: #ffffff; --color-paper-3: #eeeeee;
+  --color-ink: #000000; --color-ink-2: #000000; --color-muted: #000000; --color-rule: #000000;
+  --color-card: #ffffff; --color-card-edge: #000000;
+  --color-accent: #7a0000; --color-focus: #0000c8; --color-doute: #5c3300; --color-error: #8b0000; --color-success: #004d26;
+  --color-action: #000000; --color-action-ink: #ffffff; --color-action-hover: #333333;
+  --fond-a-verifier: #ffe08a; --fond-valide: #b8f0cc;
+  --ink-hero: #000000; --hero-texte: #ffffff; --hero-doux: #ffffff; --hero-ligne: #ffffff;
+}
+html.sombre.contraste {
+  --color-paper: #000000; --color-paper-2: #000000; --color-paper-3: #1a1a1a;
+  --color-ink: #ffffff; --color-ink-2: #ffffff; --color-muted: #ffffff; --color-rule: #ffffff;
+  --color-card: #000000; --color-card-edge: #ffffff;
+  --color-accent: #ffb3a8; --color-focus: #ffd23f; --color-doute: #ffd27a; --color-error: #ff9b91; --color-success: #8ff0b8;
+  --color-action: #ffffff; --color-action-ink: #000000; --color-action-hover: #dddddd;
+  --fond-a-verifier: #4d3a00; --fond-valide: #003d1f;
+}
+/* lecture facilitée : espacements de WCAG 1.4.12 et une police sans empattement au dessin ouvert */
+html.espace { --font-display: Verdana, "Hanken Grotesk", sans-serif; --font-body: Verdana, "Hanken Grotesk", sans-serif; }

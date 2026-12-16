@@ -101,6 +101,15 @@ Sur GitHub Pages, l'espace de relecture n'est pas protégé par un mot de passe 
 **Finitions**
 - Polices hébergées dans `fonts/` (aucun appel à Google Fonts ni Fontshare), favicon, couleurs uniquement dans `tokens.css`, action principale en encre (le rouge reste décoratif), export CSV nommé d'après la recherche et la date avec confirmation, zones tactiles de 44 px, données chargées sans bloquer l'affichage.
 
+- **Statistiques** (« Ce que disent les fiches ») : chiffres clés (âge moyen et médian, part des morts avant 5 ans, part des fiches relues ou incertaines) et répartitions par âge, situation familiale, métier, nom, mois et année. Chaque graphique a sa version tableau.
+- **Panneau d'une commune** : un clic sur une commune (carte ou liste) ouvre à droite sa carte postale ancienne, son nom, son rang, sa distance à Montbéliard et les mêmes statistiques limitées à ses fiches. Le panneau défile seul, et « Commune précédente / suivante » passe d'une commune à l'autre. **Cartes postales** : déposer l'image dans `images/cartes/`, nommée d'après la commune sans accents ni espaces (`montbeliard.jpg`, `vieux-charmont.jpg`). Sans image, l'emplacement disparaît.
+- **Filtres en plus** : situation familiale (avec compteurs), et « avec les communes à moins de X km » autour de la commune choisie (à vol d'oiseau, d'après les centres des communes).
+- **Fiche** : historique (lue par l'IA, lectures signalées incertaines, relecture humaine, corrections « avant → après »), légende de la confiance au-dessus des résultats, homonymes possibles (même nom à l'oreille, jamais fusionnés), « Épingler dans mon carnet » (menu « Mon carnet », gardé dans le navigateur).
+- **Déchiffre-moi** : un mot que l'IA a lu sans certitude, sur l'extrait de sa ligne ; « Proposer ma lecture » ouvre la proposition de correction.
+- **Recherche à la voix** (bouton micro, navigateurs qui la proposent : Chrome, Edge, Safari) et **export JSON** à côté du CSV.
+- **Menu « Affichage »** : gros caractères, mode sombre, contraste élevé, lecture facilitée (espacements WCAG 1.4.12, police Verdana). Gardé d'une visite à l'autre.
+- **Passage à l'échelle** (section méthode) : un curseur calcule le coût et le temps pour N doubles pages, avec les tarifs mesurés sur ce registre.
+
 ## Accessibilité vérifiée
 
 axe-core (règles wcag2a, wcag2aa, wcag21aa, wcag22aa et best-practice) ne trouve aucune violation sur l'accueil (avec carte et alphabet), les résultats en Fiches et en Registre, l'extrait à côté, la visionneuse, la fenêtre de proposition, l'accueil en gros caractères sur téléphone, l'espace de relecture et le formulaire de correction. Aucun débordement horizontal à 375, 768, 1366 et 1920 px. Parcours testés au clavier seul : recherche, visionneuse (ouverture, zoom, fermeture avec retour du focus), correction complète.

@@ -141,7 +141,8 @@ function lireCriteres(p) {
   const nombre = (k) => { const v = p.get(k); return v !== null && /^\d+$/.test(v.trim()) ? +v : null; };
   return {
     q: norm(p.get("q")).split(" ").filter(Boolean), statut: STATUTS[p.get("statut")] ? p.get("statut") : "",
-    commune: p.get("commune") || "", metier: norm(p.get("metier")),
+    commune: p.get("commune") || "", metier: norm(p.get("metier")), km: p.get("commune") ? nombre("km") || null : null,
+    ec: SITUATIONS[p.get("ec")] ? p.get("ec") : "", carnet: p.get("carnet") === "1",
     de: nombre("de"), a: nombre("a"), amin: nombre("amin"), amax: nombre("amax"),
   };
 }
@@ -154,13 +155,22 @@ function tester(c, base, f) {
     rangs,
     q: !rangs.includes(null),
     statut: !c.statut || f.validation.statut === c.statut,
-    commune: !c.commune || communeDe(base) === c.commune,
+    commune: !c.commune || (c.km ? distanceKm(communeDe(base), c.commune) <= c.km : communeDe(base) === c.commune),
+    ec: !c.ec || (c.ec === "inconnu" ? !f.etat_civil : f.etat_civil === c.ec),
+    carnet: !c.carnet || carnet.has(cle(base)),
     metier: !c.metier || norm(f.profession).includes(c.metier),
     periode: (c.de === null && c.a === null) || (y !== null && (c.de === null || y >= c.de) && (c.a === null || y <= c.a)),
     age: (c.amin === null && c.amax === null) || (ag !== null && ag !== undefined && (c.amin === null || ag >= c.amin) && (c.amax === null || ag <= c.amax)),
   };
 }
-const CRITERES = ["q", "statut", "commune", "metier", "periode", "age"];
+const CRITERES = ["q", "statut", "commune", "metier", "periode", "age", "ec", "carnet"];
+const SITUATIONS = { celibataire: "célibataire", marie: "marié(e)", veuf: "veuf", veuve: "veuve", inconnu: "non lue" };
+// distance à vol d'oiseau entre deux communes (1 unité de la carte = 1/1000 de degré de latitude, soit 111,2 m)
+function distanceKm(a, b) {
+  const x = resoudreCommune(a), y = resoudreCommune(b);
+  return x && y ? Math.hypot(x.x - y.x, x.y - y.y) * 0.1112 : Infinity;
+}
+const carnet = new Set(JSON.parse(localStorage.getItem("original-carnet") || "[]"));
 const sauf = (t, k) => CRITERES.every((x) => x === k || t[x]);
 // fiches qui passent tous les filtres sauf la commune (ou sauf le métier) : base des compteurs des listes
 const facettes = { commune: [], metier: [] };
@@ -173,7 +183,7 @@ function chercher() {
   tri = t ? { col: t.replace(/^-/, ""), sens: t.startsWith("-") ? -1 : 1 } : { col: null, sens: 1 };
   if ($("#tri")) $("#tri").value = t;
   vue = p.get("vue") === "registre" ? "registre" : "fiches";
-  const filtre = !!(statut || commune || metier || de !== null || a !== null || c.amin !== null || c.amax !== null);
+  const filtre = !!(statut || commune || metier || de !== null || a !== null || c.amin !== null || c.amax !== null || c.ec || c.carnet);
   // page publique : la vitrine tant qu'on ne cherche rien, les résultats dès qu'on cherche ou filtre
   const requete = !!(q.length || filtre || p.get("tri"));
   document.body.classList.toggle("a-requete", requete);
@@ -182,12 +192,13 @@ function chercher() {
   dire("");
 
   // un seul passage : les résultats, et les compteurs de chaque statut calculés avec tous les autres filtres actifs
-  const parStatut = { a_verifier: 0, valide: 0, corrige: 0 };
+  const parStatut = { a_verifier: 0, valide: 0, corrige: 0 }, parEc = { celibataire: 0, marie: 0, veuf: 0, veuve: 0, inconnu: 0 };
   let proches = 0;
   resultats = []; facettes.commune = []; facettes.metier = [];
   for (const base of fiches) {
     const f = appliquer(base), r = tester(c, base, f);
     if (sauf(r, "statut")) parStatut[f.validation.statut]++;
+    if (sauf(r, "ec")) parEc[f.etat_civil in parEc ? f.etat_civil : "inconnu"]++;
     if (sauf(r, "commune")) facettes.commune.push(f);
     if (sauf(r, "metier")) facettes.metier.push(f);
     if (!CRITERES.every((x) => r[x])) continue;
@@ -196,7 +207,7 @@ function chercher() {
     if (f._proche) proches++;
     resultats.push(f);
   }
-  synchroniserFiltres(c, parStatut, filtre);
+  synchroniserFiltres(c, parStatut, filtre, parEc);
   if (q.length) resultats.sort((x, y) => x._score - y._score || x._i - y._i);
   if (tri.col) resultats.sort((x, y) => comparer(valeurTri(x, tri.col), valeurTri(y, tri.col), tri.sens) || x._i - y._i);
   affiches = 0;
@@ -204,7 +215,7 @@ function chercher() {
   const n = resultats.length;
   if (!requete) $("#compte").textContent = `${pluriel(fiches.length, "fiche")} dans le registre. Tapez un nom pour commencer, ou parcourez-les ci-dessous.`;
   else if (q.length && proches) $("#compte").textContent = `${pluriel(n, "fiche")} : ${pluriel(n - proches, "exacte")}, ${proches} graphie${proches > 1 ? "s" : ""} proche${proches > 1 ? "s" : ""}.`;
-  else $("#compte").textContent = `${pluriel(n, "fiche")}${commune ? ` à ${commune}` : ""}${metier ? `, métier « ${p.get("metier")} »` : ""}.`;
+  else $("#compte").textContent = `${pluriel(n, "fiche")}${c.carnet ? " dans votre carnet" : ""}${commune ? ` à ${commune}${c.km ? ` et à moins de ${c.km} km` : ""}` : ""}${metier ? `, métier « ${p.get("metier")} »` : ""}.`;
   if (choisie && !resultats.some((f) => cle(f) === choisie)) montrerSource(null);
   if (!resultats.length) {
     $("#liste").innerHTML = aucunResultat({ q, de, a, statut, commune, metier });
@@ -236,7 +247,7 @@ function aucunResultat({ q, de, a, statut, commune, metier }) {
 }
 
 // filtres actifs, chacun retirable, et « Effacer la recherche »
-const LIBELLES = { q: "Nom", statut: "Statut", commune: "Commune", metier: "Métier", "de a": "Période", "amin amax": "Âge" };
+const LIBELLES = { q: "Nom", statut: "Statut", "commune km": "Commune", metier: "Métier", "de a": "Période", "amin amax": "Âge", ec: "Situation", carnet: "Carnet" };
 function intervalle(min, max, unite = "") {
   if (min !== null && max !== null) return min === max ? `${min}${unite}` : `${min} à ${max}${unite}`;
   return min !== null ? `à partir de ${min}${unite}` : `jusqu’à ${max}${unite}`;
@@ -244,7 +255,8 @@ function intervalle(min, max, unite = "") {
 function pastilles(p) {
   const c = lireCriteres(p);
   const valeurs = {
-    q: p.get("q"), statut: STATUTS[c.statut], commune: c.commune, metier: p.get("metier"),
+    q: p.get("q"), statut: STATUTS[c.statut], "commune km": c.commune && c.commune + (c.km ? ` et alentours (${c.km} km)` : ""), metier: p.get("metier"),
+    ec: SITUATIONS[c.ec], carnet: c.carnet ? "mes fiches épinglées" : "",
     "de a": c.de !== null || c.a !== null ? intervalle(c.de, c.a) : "",
     "amin amax": c.amin !== null || c.amax !== null ? intervalle(c.amin, c.amax, " ans") : "",
   };
@@ -331,9 +343,7 @@ function carte(f) {
   const id = cle(f);
   const nom = [f.prenoms, f.nom].filter(Boolean).join(" ") || "Nom illisible";
   const lignes = CHAMPS.map(([k, l]) => `<div class="ligne-fiche${f.incertain.includes(k) ? " est-incertain" : ""}"><dt>${l}</dt><dd><span class="valeur">${valeur(f, k)}${marque(f, k)}${provenance(f, k)}</span>${boutonProposer(f, k, l)}</dd></div>`).join("");
-  const v = f.validation;
-  const humain = v.statut === "a_verifier" ? `<p class="qui">Lue par l’IA, pas encore relue par un humain.</p>`
-    : `<p class="qui">${v.statut === "corrige" ? "Corrigée" : "Validée"} par ${esc(v.par || "un relecteur")}${v.le ? ` le ${dateLisible(v.le)}` : ""}.</p>`;
+  const humain = historique(f);
   return `<article class="fiche${choisie === id ? " choisie" : ""}" data-fiche="${id}" aria-labelledby="t-${id}">
     <div class="fiche-tete">
       <h3 id="t-${id}">${esc(nom)}${f.incertain.some((k) => k === "nom" || k === "prenoms") ? ` ${DOUTE}` : ""}</h3>
@@ -343,8 +353,10 @@ function carte(f) {
     ${humain}
     <dl>${lignes}</dl>
     <details class="brut"><summary>Transcription complète de la ligne</summary><p>${abreger(f.transcription_brute)}</p></details>
+    ${homonymes(f)}
     <div class="actions">
       <button type="button" class="bouton" data-voir="${id}" aria-pressed="${choisie === id}">Voir sur le registre</button>
+      <button type="button" class="lien-bouton" data-epingler="${id}" aria-pressed="${carnet.has(id)}">${carnet.has(id) ? "Retirer de mon carnet" : "Épingler dans mon carnet"}</button>
       ${ADMIN ? `<button type="button" class="lien-bouton" data-corriger="${id}">Corriger ou valider</button>` : ""}
       ${ADMIN && corrections[id] ? `<button type="button" class="lien-bouton" data-annuler="${id}">Annuler ma correction</button>` : ""}
     </div>
@@ -490,6 +502,7 @@ function brancher() {
   });
   large.addEventListener("change", () => { if (!large.matches) montrerSource(null); });
   $("#taille")?.addEventListener("click", () => taille(!document.documentElement.classList.contains("gros")));
+  brancherExtras();
   $("#prop-form")?.addEventListener("submit", envoyerProposition);
   $("#prop-annuler")?.addEventListener("click", () => $("#proposition").close());
   $("#proposition")?.addEventListener("close", () => propEnCours?.depuis?.focus());
@@ -533,6 +546,8 @@ function brancher() {
     }
     const prop = e.target.closest("[data-proposer]");
     if (prop) return ouvrirProposition(prop.dataset.proposer, prop.dataset.champ, prop);
+    const epi = e.target.closest("[data-epingler]");
+    if (epi) return epingler(epi);
     const voir = e.target.closest("[data-voir]") || (!e.target.closest("button, a, summary") && e.target.closest("tr[data-ligne-registre]"));
     if (voir) {
       const id = voir.dataset.voir || voir.dataset.ligneRegistre;
@@ -548,7 +563,8 @@ function brancher() {
     const annul = e.target.closest("[data-annuler]");
     if (annul) annulerCorrection(annul.dataset.annuler);
   });
-  $("#export").addEventListener("click", exporter);
+  $("#export").addEventListener("click", () => exporter("csv"));
+  $("#export-json")?.addEventListener("click", () => exporter("json"));
   $("#export-corr")?.addEventListener("click", () => {
     const n = Object.keys(corrections).length;
     if (!n) { dire("Aucune correction enregistrée dans ce navigateur."); return; }
@@ -595,7 +611,7 @@ function brancher() {
 
   // menu : depuis les résultats, revenir à la vitrine et à la section demandée
   document.querySelectorAll(".nav a").forEach((a) => a.addEventListener("click", (e) => {
-    if (a.pathname !== location.pathname) return; // lien vers l'autre page
+    if (a.pathname !== location.pathname || !a.hash) return; // lien vers l'autre page, ou vers le carnet
     e.preventDefault();
     if (a.hash === "#q") { $("#q").focus(); $("#q").scrollIntoView({ block: "center", behavior: reduit ? "auto" : "smooth" }); return; }
     if (location.search) { history.pushState(null, "", location.pathname + a.hash); chercher(); } else history.replaceState(null, "", a.hash);
@@ -711,7 +727,14 @@ function brancherEdition() {
   });
 }
 
-function exporter() {
+function exporter(format = "csv") {
+  if (format === "json") {
+    const lot = resultats.map((f) => Object.fromEntries([["registre", f.source.cote], ["vue", f.source.vue], ["ligne", f.source.ligne], ...CHAMPS.map(([k]) => [k, f[k] ?? null]),
+      ["commune", communeDe(f) || null], ["statut", f.validation.statut], ["incertain", f.incertain]]));
+    const nom = `original-${new Date().toISOString().slice(0, 10)}.json`;
+    telecharger(new Blob([JSON.stringify(lot, null, 1)], { type: "application/json" }), nom);
+    return dire(`${pluriel(lot.length, "fiche")} exportée${lot.length > 1 ? "s" : ""} dans ${nom}.`);
+  }
   const cols = ["vue", "ligne", ...CHAMPS.map(([k]) => k), "commune", "statut", "incertain"];
   const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const rows = resultats.map((f) => [f.source.vue, f.source.ligne, ...CHAMPS.map(([k]) => f[k]), communeDe(f), f.validation.statut, f.incertain.join(" ")].map(cell).join(";"));
@@ -736,7 +759,9 @@ function telecharger(blob, nom) {
       const mots = norm([f.nom, f.prenoms, f.domicile].join(" ")).split(" ").filter(Boolean);
       return { ...f, _i: i, _nom: norm(f.nom).split(" "), _mots: mots, _phon: mots.map(phon), _prof: norm(f.profession) };
     });
+    fiches.forEach((f) => { const k = cleNom(f); if (k) (parNom.get(k) || parNom.set(k, []).get(k)).push(f); });
     taille(localStorage.getItem("original-taille") === "gros");
+    reglages();
     suggestions();
     brancher();
     if (!ADMIN) vitrine();
@@ -816,8 +841,12 @@ function vitrine() {
   const top = classees.slice(0, 10);
   $("#communes-liste").innerHTML = top.map(([c, n]) => `<li><button type="button" class="commune" data-commune="${esc(c)}" style="--w:${(n / top[0][1]).toFixed(3)}">
     <span class="commune-nom">${esc(c)}</span><span class="commune-n">${n} fiches</span><span class="commune-barre" aria-hidden="true"></span></button></li>`).join("");
-  document.querySelectorAll("#communes-liste, #carte").forEach((el) => el.addEventListener("click", (e) => { const b = e.target.closest("[data-commune]"); if (b) aller({ commune: b.dataset.commune }); }));
+  communesClassees = classees;
+  document.querySelectorAll("#communes-liste, #carte").forEach((el) => el.addEventListener("click", (e) => { const b = e.target.closest("[data-commune]"); if (b) ouvrirCommune(b.dataset.commune, b); }));
   dessinerCarte(classees);
+  $("#stats-corps").innerHTML = stats(fiches);
+  tirerMot();
+  simulateur();
 
   // les barres poussent quand elles entrent à l'écran
   const io = new IntersectionObserver((es) => es.forEach((x) => { if (x.isIntersecting) { x.target.classList.add("vu"); io.unobserve(x.target); } }), { threshold: 0.25 });
@@ -951,6 +980,7 @@ function envoyerProposition(e) {
   $("#proposition").close();
   const y = scrollY; chercher(); scrollTo(0, y);
   dire(`Merci. Votre proposition pour « ${libelle} » s’est ouverte dans GitHub : validez-la là-bas pour l’envoyer aux relecteurs. Elle reste affichée ici en attente de relecture.`);
+  if (depuis?.closest("#dechiffre")) { tirerMot(); return $("#dechiffre-mot")?.focus(); }
   (document.querySelector(`[data-proposer="${cle(f)}"][data-champ="${k}"]`) || depuis)?.focus();
 }
 
@@ -980,8 +1010,20 @@ function construireFiltres() {
       <div class="segments">${["", "a_verifier", "valide", "corrige"].map((v) => `<label class="segment">
         <input type="radio" name="statut-choix" value="${v}"><span>${v ? STATUTS[v] : "Tout"} <span class="segment-n" data-n="${v}"></span></span></label>`).join("")}</div>
     </fieldset>
+    <fieldset class="filtre filtre-ec">
+      <legend>Situation familiale</legend>
+      <div class="segments">${["", ...Object.keys(SITUATIONS)].map((v) => `<label class="segment">
+        <input type="radio" name="ec-choix" value="${v}"><span>${v ? SITUATIONS[v] : "Toutes"} <span class="segment-n"></span></span></label>`).join("")}</div>
+    </fieldset>
     <div class="filtres-grille">
-      ${champCombo("commune", "Commune du domicile", "Toutes les communes", "communes")}
+      <div class="filtre-commune">
+        ${champCombo("commune", "Commune du domicile", "Toutes les communes", "communes")}
+        <div class="champ champ-rayon">
+          <label for="km-champ">Avec les communes à moins de <output id="km-lu" for="km-champ">0</output> km</label>
+          <input id="km-champ" type="range" min="0" max="20" step="1" value="0" aria-describedby="km-aide">
+          <p id="km-aide" class="aide-champ">Distance à vol d’oiseau. Choisissez d’abord une commune.</p>
+        </div>
+      </div>
       ${champCombo("metier", "Métier", "Toutes les professions", "professions")}
       ${champPlage("periode", "Période du décès", "de", "a", y0, y1, "Année minimum", "Année maximum", "")}
       ${champPlage("age", "Âge au décès", "amin", "amax", a0, a1, "Âge minimum", "Âge maximum", " ans")}
@@ -991,8 +1033,15 @@ function construireFiltres() {
       <button type="button" id="filtres-reinit" class="bouton">Réinitialiser les filtres</button>
     </div>`;
   zone.querySelectorAll("[name=statut-choix]").forEach((r) => r.addEventListener("change", () => ecrireFiltres({ statut: r.value }, true)));
+  zone.querySelectorAll("[name=ec-choix]").forEach((r) => r.addEventListener("change", () => ecrireFiltres({ ec: r.value }, true)));
+  let attenteKm = null;
+  $("#km-champ").addEventListener("input", (e) => {
+    $("#km-lu").textContent = e.target.value;
+    clearTimeout(attenteKm);
+    attenteKm = setTimeout(() => ecrireFiltres({ km: +e.target.value || "" }), 150);
+  });
   $("#filtres-reinit").addEventListener("click", () => {
-    ecrireFiltres({ statut: "", commune: "", metier: "", de: "", a: "", amin: "", amax: "" }, true);
+    ecrireFiltres({ statut: "", commune: "", metier: "", de: "", a: "", amin: "", amax: "", ec: "", km: "", carnet: "" }, true);
     dire("Filtres réinitialisés : toutes les fiches sont de nouveau prises en compte.");
   });
   // options des listes : toutes les valeurs présentes dans les fiches
@@ -1014,7 +1063,7 @@ function construireFiltres() {
 }
 
 // remet chaque contrôle d'accord avec l'adresse et les données filtrées
-function synchroniserFiltres(c, parStatut, filtre) {
+function synchroniserFiltres(c, parStatut, filtre, parEc) {
   if (!panneau.bornes) return;
   const autres = Object.values(parStatut).reduce((s, n) => s + n, 0);
   document.querySelectorAll("[name=statut-choix]").forEach((r) => {
@@ -1023,6 +1072,17 @@ function synchroniserFiltres(c, parStatut, filtre) {
     r.disabled = !!r.value && n === 0 && !r.checked; // un statut vide ne mène nulle part
     r.closest(".segment").querySelector(".segment-n").textContent = `(${n.toLocaleString("fr-FR")})`;
   });
+  const totalEc = Object.values(parEc).reduce((s, n) => s + n, 0);
+  document.querySelectorAll("[name=ec-choix]").forEach((r) => {
+    const n = r.value ? parEc[r.value] : totalEc;
+    r.checked = r.value === c.ec;
+    r.disabled = !!r.value && n === 0 && !r.checked;
+    r.closest(".segment").querySelector(".segment-n").textContent = `(${n.toLocaleString("fr-FR")})`;
+  });
+  const km = $("#km-champ");
+  km.disabled = !c.commune;
+  if (document.activeElement !== km) { km.value = c.km || 0; $("#km-lu").textContent = km.value; }
+  $("#km-aide").textContent = c.commune ? `Distance à vol d’oiseau depuis ${c.commune}.` : "Distance à vol d’oiseau. Choisissez d’abord une commune.";
   panneau.combos.commune.poser(c.commune);
   panneau.combos.metier.poser(new URLSearchParams(location.search).get("metier") || "");
   panneau.plages.periode.poser(c.de, c.a);
@@ -1031,7 +1091,7 @@ function synchroniserFiltres(c, parStatut, filtre) {
   $("#filtres-compte").textContent = `${pluriel(resultats.length, "fiche")} correspond${resultats.length > 1 ? "ent" : ""} ${filtre ? "aux filtres" : "à la recherche"}.`;
   $("#filtres-reinit").disabled = !filtre;
   const resume = $("#filtres-resume");
-  if (resume) resume.textContent = actifs ? `Filtres (${actifs} actif${actifs > 1 ? "s" : ""})` : "Filtres : statut, commune, métier, période, âge";
+  if (resume) resume.textContent = actifs ? `Filtres (${actifs} actif${actifs > 1 ? "s" : ""})` : "Filtres : statut, situation, commune, métier, période, âge";
 }
 
 // --- liste à saisie (combobox ARIA 1.2) : suggestions à chaque lettre, liste virtualisée ---
@@ -1269,4 +1329,246 @@ function brancherPlage(id, kMin, kMax, B0, B1, pasPage) {
       afficher(boite.contains(document.activeElement) && document.activeElement.tagName === "INPUT" ? document.activeElement.dataset.bout : null);
     },
   };
+}
+
+// =====================================================================
+// --- historique de la fiche : lecture, doutes, relecture, corrections ---
+// =====================================================================
+const libelle = (k) => CHAMPS.find(([c]) => c === k)?.[1];
+function historique(f) {
+  const v = f.validation, doutes = f.incertain.map(libelle).filter(Boolean);
+  const corriges = Object.keys(f.lecture_ia || {}).filter((k) => libelle(k) && String(f.lecture_ia[k] ?? "") !== String(f[k] ?? ""));
+  const etapes = [
+    `Lue par l’IA sur la page ${f.source.vue} du registre.`,
+    doutes.length ? `L’IA a signalé ${doutes.length > 1 ? `${doutes.length} lectures incertaines` : "une lecture incertaine"} : ${doutes.join(", ").toLowerCase()}.` : "L’IA n’a signalé aucune lecture incertaine.",
+    v.statut === "a_verifier" ? "Pas encore relue par un humain." : `${v.statut === "corrige" ? "Corrigée" : "Validée"} par ${esc(v.par || "un relecteur")}${v.le ? ` le ${dateLisible(v.le)}` : ""}.`,
+    ...corriges.map((k) => `${libelle(k)} corrigé : « ${esc(f.lecture_ia[k] ?? "rien")} » devient « ${esc(f[k] ?? "rien")} ».`),
+  ];
+  return `<ol class="historique" aria-label="Historique de la fiche">${etapes.map((t, i) => `<li${i === 2 && v.statut !== "a_verifier" ? ' class="fait"' : ""}>${t}</li>`).join("")}</ol>`;
+}
+
+// --- homonymes possibles : même nom à l'oreille (phon), jamais fusionnés ---
+const parNom = new Map();
+const cleNom = (f) => { const n = norm(f.nom).split(" ")[0]; return n.length > 2 ? phon(n) : ""; };
+function homonymes(f) {
+  const autres = (parNom.get(cleNom(f)) || []).filter((o) => o !== f && o._i !== f._i);
+  if (!autres.length) return "";
+  const lignes = autres.slice(0, 6).map((o) => `<li><a href="?q=${encodeURIComponent(o.nom)}">${esc([o.prenoms, o.nom].filter(Boolean).join(" "))}</a>${o.date_deces ? `, décès le ${dateLisible(o.date_deces)}` : ""}${communeDe(o) ? `, ${esc(communeDe(o))}` : ""}${o.age != null ? `, ${o.age} ans` : ""}</li>`).join("");
+  return `<details class="homonymes"><summary>${autres.length > 1 ? `${autres.length} homonymes possibles` : "1 homonyme possible"}</summary>
+    <p class="aide-champ">Même nom à l’oreille ailleurs dans le registre. C’est une piste : rien n’est fusionné, vérifiez les prénoms, l’âge et le domicile.</p>
+    <ul>${lignes}</ul>${autres.length > 6 ? `<p><a href="?q=${encodeURIComponent(f.nom)}">Voir les ${autres.length} fiches</a></p>` : ""}</details>`;
+}
+
+// --- carnet : fiches épinglées, gardées dans ce navigateur ---
+function epingler(b) {
+  const id = b.dataset.epingler, oui = !carnet.has(id);
+  oui ? carnet.add(id) : carnet.delete(id);
+  localStorage.setItem("original-carnet", JSON.stringify([...carnet]));
+  b.setAttribute("aria-pressed", String(oui));
+  b.textContent = oui ? "Retirer de mon carnet" : "Épingler dans mon carnet";
+  compterCarnet();
+  dire(oui ? `Fiche épinglée. Votre carnet en compte ${carnet.size}.` : `Fiche retirée du carnet (${carnet.size} restante${carnet.size > 1 ? "s" : ""}).`);
+}
+function compterCarnet() {
+  const n = $("#carnet-n");
+  if (n) n.textContent = carnet.size ? ` (${carnet.size})` : "";
+}
+
+// =====================================================================
+// --- statistiques : chiffres clés et répartitions, avec leur tableau ---
+// =====================================================================
+const TRANCHES = [[0, 0, "moins d’un an"], [1, 4, "1 à 4 ans"], [5, 19, "5 à 19 ans"], [20, 39, "20 à 39 ans"], [40, 59, "40 à 59 ans"], [60, 79, "60 à 79 ans"], [80, 200, "80 ans et plus"]];
+const pct = (n, t) => t ? `${((100 * n) / t).toLocaleString("fr-FR", { maximumFractionDigits: 1 })} %` : "0 %";
+function compter(lot, fn) {
+  const m = new Map();
+  for (const f of lot) { const k = fn(f); if (k !== null && k !== undefined && k !== "") m.set(k, (m.get(k) || 0) + 1); }
+  return m;
+}
+function blocBarres(titre, paires, note = "") {
+  if (!paires.length) return "";
+  const max = Math.max(...paires.map((x) => x[1])), tot = paires.reduce((s, x) => s + x[1], 0);
+  return `<figure class="stat">
+    <figcaption class="stat-titre">${titre}</figcaption>
+    <ol class="stat-barres">${paires.map(([l, n]) => `<li><span class="stat-nom">${esc(l)}</span><span class="stat-n">${n.toLocaleString("fr-FR")}</span><span class="stat-barre" style="--w:${(n / max).toFixed(3)}" aria-hidden="true"></span></li>`).join("")}</ol>
+    ${note ? `<p class="aide-champ">${note}</p>` : ""}
+    <details class="stat-tableau"><summary>Afficher en tableau</summary>
+      <table><caption class="sr">${titre}</caption><thead><tr><th scope="col">${titre}</th><th scope="col">Fiches</th><th scope="col">Part</th></tr></thead>
+      <tbody>${paires.map(([l, n]) => `<tr><th scope="row">${esc(l)}</th><td>${n.toLocaleString("fr-FR")}</td><td>${pct(n, tot)}</td></tr>`).join("")}</tbody></table></details>
+  </figure>`;
+}
+function stats(lot, avecCommunes = false) {
+  const ages = lot.map((f) => f.age).filter((x) => x !== null && x !== undefined).sort((x, y) => x - y);
+  const moy = ages.length ? ages.reduce((s, x) => s + x, 0) / ages.length : null;
+  const med = ages.length ? ages[Math.floor(ages.length / 2)] : null;
+  const enfants = ages.filter((x) => x < 5).length;
+  const valides = lot.filter((f) => f.validation.statut !== "a_verifier").length, doutes = lot.filter((f) => f.incertain.length).length;
+  const ans = [...compter(lot, annee)].sort((x, y) => x[0] - y[0]);
+  const parMoisAn = compter(lot, (f) => /^\d{4}-\d{2}/.test(f.date_deces || "") ? +f.date_deces.slice(5, 7) : null);
+  const top = (m, n) => [...m].sort((x, y) => y[1] - x[1] || String(x[0]).localeCompare(String(y[0]))).slice(0, n);
+  const metiers = top(compter(lot, (f) => { const k = (f.profession || "").trim(); const m = k.toLowerCase(); return k.length > 2 && !/^(id|idem|sans)$/.test(m) ? (/^cultr?$/.test(m) ? "cultivateur" : m) : null; }), 8);
+  const noms = top(compter(lot, (f) => (f.nom || "").trim() || null), 8);
+  const chiffre = (n, t) => `<div><dt>${t}</dt><dd>${n}</dd></div>`;
+  const pire = ages.length ? lot.find((f) => f.age === ages[ages.length - 1]) : null;
+  return `<dl class="stat-chiffres">
+      ${chiffre(lot.length.toLocaleString("fr-FR"), lot.length > 1 ? "fiches" : "fiche")}
+      ${moy !== null ? chiffre(`${Math.round(moy)} ans`, "âge moyen au décès") : ""}
+      ${med !== null ? chiffre(`${med} ans`, "âge médian") : ""}
+      ${ages.length ? chiffre(pct(enfants, ages.length), "morts avant 5 ans") : ""}
+      ${pire ? chiffre(`${pire.age} ans`, `le plus âgé : ${esc([pire.prenoms, pire.nom].filter(Boolean).join(" "))}`) : ""}
+      ${chiffre(pct(valides, lot.length), "relues par un humain")}
+      ${chiffre(pct(doutes, lot.length), "avec au moins une lecture incertaine")}
+    </dl>
+    <div class="stat-grille">
+      ${blocBarres("Âge au décès", TRANCHES.map(([a, b, l]) => [l, ages.filter((x) => x >= a && x <= b).length]).filter((x) => x[1]), ages.length < lot.length ? `${lot.length - ages.length} fiche${lot.length - ages.length > 1 ? "s" : ""} sans âge lisible.` : "")}
+      ${blocBarres("Situation familiale", Object.entries(SITUATIONS).map(([k, l]) => [l, lot.filter((f) => (k === "inconnu" ? !f.etat_civil : f.etat_civil === k)).length]).filter((x) => x[1]), "Le registre écrit « marié » sans distinguer homme et femme.")}
+      ${blocBarres("Métiers les plus fréquents", metiers, "Graphies du registre, telles qu’écrites.")}
+      ${blocBarres("Noms de famille les plus fréquents", noms)}
+      ${blocBarres("Décès selon le mois de l’année", MOIS.map((m, i) => [m, parMoisAn.get(i + 1) || 0]).filter((x) => x[1]))}
+      ${ans.length > 1 ? blocBarres("Décès par année", ans.map(([y, n]) => [String(y), n])) : ""}
+      ${avecCommunes ? blocBarres("Communes les plus présentes", top(compter(lot, communeDe), 8)) : ""}
+    </div>`;
+}
+
+// =====================================================================
+// --- panneau d'une commune : carte postale ancienne, nom, statistiques ---
+// La carte postale se dépose dans images/cartes/<nom-sans-accents>.jpg (ex. montbeliard.jpg, vieux-charmont.jpg).
+// =====================================================================
+let communesClassees = [], communeOuverte = -1;
+const fichierCarte = (nom) => `images/cartes/${norm(nom).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}.jpg`;
+function ouvrirCommune(nom, depuis) {
+  const d = $("#commune-fiche");
+  if (!d) return aller({ commune: nom });
+  communeOuverte = communesClassees.findIndex(([c]) => c === nom);
+  const lot = fiches.filter((f) => communeDe(f) === nom);
+  const km = distanceKm(nom, "Montbéliard");
+  $("#cf-titre").textContent = nom;
+  $("#cf-corps").innerHTML = `
+    <figure class="cf-carte">
+      <img src="${fichierCarte(nom)}" alt="Carte postale ancienne de ${esc(nom)}" onerror="this.closest('figure').hidden = true">
+      <figcaption>Carte postale ancienne de ${esc(nom)}.</figcaption>
+    </figure>
+    <p class="cf-rang">${communeOuverte >= 0 ? `${communeOuverte + 1}<sup>${communeOuverte ? "e" : "re"}</sup> commune la plus présente (sur ${communesClassees.length} lieux cités)` : ""}${km !== Infinity && km > 0.5 ? `, à ${Math.round(km)} km de Montbéliard` : ""}. ${pct(lot.length, fiches.length)} des fiches du registre.</p>
+    <p><button type="button" class="bouton bouton-plein" data-voir-commune="${esc(nom)}">Voir les ${pluriel(lot.length, "fiche")}</button></p>
+    ${stats(lot)}`;
+  $("#cf-prec").disabled = communeOuverte <= 0;
+  $("#cf-suiv").disabled = communeOuverte < 0 || communeOuverte >= communesClassees.length - 1;
+  if (!d.open) { d.retour = depuis; d.showModal(); }
+  d.querySelector(".tiroir-corps").scrollTop = 0;
+  $("#cf-titre").focus();
+}
+
+// =====================================================================
+// --- déchiffre-moi : un mot incertain à la fois, sur l'extrait du registre ---
+// =====================================================================
+const GAUCHE = ["nom", "prenoms", "profession", "domicile", "age", "date_deces"];
+let motCourant = null;
+function tirerMot() {
+  const zone = $("#dechiffre-corps");
+  if (!zone) return;
+  const reste = [];
+  for (const f of fiches) if (f.y_haut != null && f.validation.statut === "a_verifier") for (const k of f.incertain) if (libelle(k) && !propositions[`${cle(f)}|${k}`]) reste.push([f, k]);
+  const faites = Object.keys(propositions).length;
+  if (!reste.length) { zone.innerHTML = `<p><strong>Plus aucun mot à déchiffrer : merci !</strong></p>`; return; }
+  const [f, k] = reste[Math.floor(Math.random() * reste.length)];
+  motCourant = [f, k];
+  const gauche = GAUCHE.includes(k), lu = f[k] == null || f[k] === "" ? "rien" : k === "etat_civil" ? ETAT_CIVIL[f[k]] || f[k] : f[k];
+  zone.innerHTML = `<div class="dechiffre-carte">
+      <p class="source">Page ${f.source.vue} du registre, ligne ${f.source.ligne ?? "sans numéro"}, ${gauche ? "page de gauche" : "page de droite"}. La bande marque la ligne.</p>
+      <figure class="dechiffre-extrait">${extrait(f, gauche ? 0 : 50, gauche ? 50 : 100, Math.max(0, f.y_haut - 3), Math.min(100, f.y_bas + 3), `Ligne du registre où se trouve le champ ${libelle(k).toLowerCase()} à déchiffrer`)}</figure>
+      <h3 id="dechiffre-mot" tabindex="-1">${libelle(k)} : l’IA a lu « ${esc(lu)} », sans en être sûre</h3>
+      <p>Que lisez-vous sur la ligne ? Même une lecture partielle aide les relecteurs.</p>
+      <div class="dechiffre-actions">
+        <button type="button" class="bouton bouton-plein" data-dechiffrer>Proposer ma lecture</button>
+        <button type="button" class="bouton" data-autre-mot>Un autre mot</button>
+      </div>
+    </div>
+    <p class="dechiffre-progres">${faites ? `Vous avez proposé ${pluriel(faites, "lecture")}. ` : ""}Il reste ${pluriel(reste.length, "lecture incertaine")} à vérifier dans le registre.</p>`;
+}
+
+// =====================================================================
+// --- passage à l'échelle : coût et temps mesurés sur ce registre ---
+// =====================================================================
+const COUT = { groupe: 13.74 / 154, direct: 0.18, secondes: 50 };
+function simulateur() {
+  const r = $("#sim-pages");
+  if (!r) return;
+  const majs = () => {
+    const n = +r.value, h = (n * COUT.secondes) / 3600;
+    const prix = (x) => x.toLocaleString("fr-FR", { minimumFractionDigits: x < 100 ? 2 : 0, maximumFractionDigits: x < 100 ? 2 : 0 });
+    $("#sim-n").textContent = n.toLocaleString("fr-FR");
+    $("#sim-resultat").innerHTML = `<div><dt>Lecture groupée</dt><dd>${prix(n * COUT.groupe)} $</dd><dd class="aide-champ">résultats en quelques heures, tarif réduit de moitié</dd></div>
+      <div><dt>Lecture directe</dt><dd>${prix(n * COUT.direct)} $</dd><dd class="aide-champ">environ ${h < 1 ? `${Math.round(h * 60)} minutes` : `${prix(h)} heures`} de lecture, une page après l’autre</dd></div>`;
+  };
+  r.addEventListener("input", majs);
+  majs();
+}
+
+// =====================================================================
+// --- réglages d'affichage : mode sombre, contraste élevé, lecture facilitée ---
+// =====================================================================
+const REGLAGES = ["sombre", "contraste", "espace"];
+function reglages(nom, oui) {
+  const actifs = new Set(JSON.parse(localStorage.getItem("original-reglages") || "[]").filter((x) => REGLAGES.includes(x)));
+  if (nom) { oui ? actifs.add(nom) : actifs.delete(nom); localStorage.setItem("original-reglages", JSON.stringify([...actifs])); }
+  REGLAGES.forEach((r) => {
+    document.documentElement.classList.toggle(r, actifs.has(r));
+    document.querySelector(`[data-reglage="${r}"]`)?.setAttribute("aria-pressed", String(actifs.has(r)));
+  });
+}
+
+// --- branchements des ajouts ---
+function brancherExtras() {
+  document.querySelectorAll("[data-reglage]").forEach((b) => b.addEventListener("click", () => reglages(b.dataset.reglage, b.getAttribute("aria-pressed") !== "true")));
+  const menu = $("#acces");
+  if (menu) {
+    document.addEventListener("click", (e) => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
+    menu.addEventListener("keydown", (e) => { if (e.key === "Escape" && menu.open) { menu.open = false; menu.querySelector("summary").focus(); } });
+  }
+  compterCarnet();
+
+  // recherche à la voix (Chrome, Edge, Safari) ; le bouton reste caché ailleurs
+  const Reco = window.SpeechRecognition || window.webkitSpeechRecognition, micro = $("#micro");
+  if (Reco && micro) {
+    micro.hidden = false;
+    let ecoute = null;
+    const finir = (texte) => { ecoute = null; micro.setAttribute("aria-pressed", "false"); $("#micro-etat").textContent = texte; };
+    micro.addEventListener("click", () => {
+      if (ecoute) return ecoute.stop();
+      ecoute = new Reco();
+      ecoute.lang = "fr-FR"; ecoute.interimResults = false; ecoute.maxAlternatives = 1;
+      ecoute.onresult = (e) => {
+        const dit = e.results[0][0].transcript.replace(/[.?!,]+$/, "").trim();
+        $("#q").value = dit;
+        finir(`Vous avez dit « ${dit} ». Recherche lancée.`);
+        $("#recherche").requestSubmit();
+      };
+      ecoute.onerror = (e) => finir(e.error === "not-allowed" ? "Le micro est bloqué : autorisez-le dans le navigateur, ou tapez le nom." : "Je n’ai rien entendu. Réessayez, ou tapez le nom.");
+      ecoute.onend = () => { if (ecoute) finir(""); };
+      micro.setAttribute("aria-pressed", "true");
+      $("#micro-etat").textContent = "Je vous écoute : dites un nom de famille.";
+      ecoute.start();
+    });
+  }
+
+  // panneau de commune
+  const d = $("#commune-fiche");
+  if (d) {
+    d.addEventListener("click", (e) => {
+      if (e.target === d || e.target.closest("#cf-fermer")) return d.close();
+      if (e.target.closest("#cf-prec")) return ouvrirCommune(communesClassees[communeOuverte - 1][0]);
+      if (e.target.closest("#cf-suiv")) return ouvrirCommune(communesClassees[communeOuverte + 1][0]);
+      const v = e.target.closest("[data-voir-commune]");
+      if (v) { d.close(); aller({ commune: v.dataset.voirCommune }); }
+    });
+    d.addEventListener("close", () => { if (!document.body.classList.contains("a-requete")) d.retour?.focus(); });
+  }
+
+  // déchiffre-moi
+  $("#dechiffre-corps")?.addEventListener("click", (e) => {
+    if (e.target.closest("[data-autre-mot]")) { tirerMot(); return $("#dechiffre-mot").focus(); }
+    const b = e.target.closest("[data-dechiffrer]");
+    if (b && motCourant) ouvrirProposition(cle(motCourant[0]), motCourant[1], b);
+  });
+  const leg = $("#legende");
+  if (leg) leg.innerHTML = `${DOUTE} : l’IA n’est pas sûre de sa lecture, vérifiez sur l’image. Sans marque : lecture nette. Le badge dit si un humain a relu la fiche.`;
 }
