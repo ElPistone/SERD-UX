@@ -7,9 +7,12 @@ Recherche dans la table des successions et absences du bureau de l'Enregistremen
 - **En-tête** : Accueil, Explorer (Statistiques, Cartographie), Déchiffre-moi, Pour aller plus loin (Registre, Méthode) ; une recherche rapide ; à droite la loupe, le carnet (fiches épinglées), « Aa » (gros caractères, mode sombre, contraste élevé, lecture facilitée) et « Connexion ». L'onglet est dans l'adresse (`#/explorer/cartographie`), la recherche aussi (`?q=Amey`).
 - **Accueil** : la recherche et ses filtres, puis « Du manuscrit à la fiche, en trois temps ». Les résultats s'affichent dessous, **20, 40 ou 80 par page**, en liste, tableau ou grille, triés par pertinence, nom (A à Z, Z à A), date, âge, commune ou ordre du registre.
 - **Fiche détaillée** : tous les champs avec « Proposer une correction », la mention « Relue par … le … », l'historique complet (chaque validation ou correction, avec qui, quand et quels champs), et « Cette personne apparaît peut-être aussi dans… » : état civil et tables décennales de la commune, cadastre napoléonien, cartes postales (recherches pré-remplies du portail des Archives du Doubs), et les homonymes du registre, jamais fusionnés. Chaque piste a un niveau de certitude.
-- **Explorer** : on fixe d'abord la période ; tout l'onglet la suit. Statistiques : la frise des décès mois par mois et « Ce que disent les fiches » (qui, quand, métiers et familles). Cartographie : carte OpenStreetMap, un cercle par commune ; un clic donne, sur la période, les décès, hommes, femmes, enfants (moins de 15 ans), l'âge moyen, le métier le plus fréquent, la situation matrimoniale et la carte postale ; le tableau des communes dessous offre la même chose au clavier.
+- **Explorer** : on fixe d'abord la période, et au besoin une commune (Montbéliard, Bart…) ; tout l'onglet suit. Statistiques : la frise des décès mois par mois et « Ce que disent les fiches » (qui, quand, métiers et familles). Cartographie : carte OpenStreetMap, un cercle par commune ; un clic donne, sur la période, les décès, hommes, femmes, enfants (moins de 15 ans), l'âge moyen, le métier le plus fréquent, la situation matrimoniale et la carte postale ; le tableau des communes dessous offre la même chose au clavier.
+- **En-tête** : sur téléphone, les onglets, le carnet, Aa et Connexion passent dans un menu (☰) ; la loupe reste visible. Le logo et « Accueil » ramènent toujours à l'accueil vide.
+- **Propositions des visiteurs** (démonstration) : une correction proposée depuis une fiche, ou une lecture de Déchiffre-moi, affiche une notification « transmise aux relecteurs ». Dans l'espace de relecture, la section « Propositions des visiteurs » les liste avec l'extrait du registre : Accepter corrige la fiche et l'historique note « sur la proposition de … », Refuser la classe. Une valeur à remettre en forme (âge, situation, date) ouvre le formulaire de correction prérempli. Tout reste dans le navigateur : pour la démo, faire la proposition et la relecture sur le même navigateur. La page publique affiche aussi les corrections faites dans ce navigateur.
+- **Cartes postales** : `images/cartes/<commune>.jpg` (nom sans accents ni espaces). Montbéliard : le château vu du chemin de fer. Les autres communes affichent un emplacement provisoire.
 - **Hommes et femmes** : le registre n'écrit pas le sexe. Il est déduit de la situation (veuf, veuve), du prénom puis du métier au féminin ; 94 % des fiches sont déterminées, les autres comptées « non déterminé ».
-- **Déchiffre-moi** : un mot incertain à la fois, sur l'extrait du registre ; « Envoyer ma lecture », « Je lis la même chose que l'IA », « Je ne sais pas », « Passer » ; progrès du jour (objectif 10 mots) ; les lectures partent ensemble aux relecteurs dans un ticket GitHub.
+- **Déchiffre-moi** : un mot incertain à la fois, sur l'extrait du registre ; « Envoyer ma lecture », « Je lis la même chose que l'IA », « Je ne sais pas », « Passer » ; progrès du jour (objectif 10 mots) ; chaque lecture part aux relecteurs dès qu'on l'envoie.
 - **Pour aller plus loin** : le registre page par page (tableau et scan, ligne marquée sur l'image, export CSV de la page) ; la méthode en 6 étapes, la précision mesurée champ par champ (pages 002 et 003 relues : 90,5 % hors héritiers) et le simulateur de coût.
 
 ## Connexion de démonstration
@@ -60,8 +63,8 @@ Le fond de carte (`data/geo.json` et `data/geo.js`) se refait une seule fois, r�
 
 ## Deux parties
 
-- **Site public** (`index.html`) : consultable par tous, sans connexion. Accueil (méthode, frise des décès, carte, aide à la lecture), recherche, fiches, registre, extrait du registre à côté, visionneuse, export CSV, propositions de correction (envoyées aux relecteurs, jamais appliquées directement).
-- **Espace de relecture** (`admin.html`, lien en bas de page) : même en-tête, bandeau « Mode relecture », plus la correction, la validation, l'import et le téléchargement des corrections.
+- **Site public** (`index.html`) : consultable par tous, sans connexion. Accueil (méthode, frise des décès, carte, aide à la lecture), recherche, fiches, registre, extrait du registre à côté, visionneuse, export CSV, propositions de correction (relues dans l'espace de relecture, jamais appliquées directement).
+- **Espace de relecture** (`admin.html`, lien en bas de page) : même en-tête, bandeau « Mode relecture », plus les propositions des visiteurs à accepter ou refuser, la correction, la validation, l'import et le téléchargement des corrections.
 
 Sur GitHub Pages, l'espace de relecture n'est pas protégé par un mot de passe : un site statique ne peut pas vérifier une identité. Il ne modifie rien en ligne, car les corrections restent dans le navigateur de la personne.
 
@@ -105,7 +108,7 @@ Sur GitHub Pages, l'espace de relecture n'est pas protégé par un mot de passe 
 
 **Correction participative** (page publique)
 - Un crayon « Proposer une correction » sur chaque champ de chaque fiche. La fenêtre montre ce que l'IA a lu, ce qu'un humain a validé, et la ligne du registre.
-- La proposition s'ouvre en ticket GitHub prérempli pour les relecteurs (un compte GitHub gratuit est nécessaire) ; elle reste affichée « en attente de relecture » dans le navigateur. Rien ne change sur la fiche avant la relecture.
+- La proposition part aux relecteurs avec une notification ; elle reste affichée « en attente de relecture » sur la fiche jusqu'à ce qu'un relecteur l'accepte ou la refuse dans l'espace de relecture. Rien ne change sur la fiche avant.
 
 **Gros caractères**
 - Bouton en haut de la page : tout le texte passe de 16 à 20 px, la mise en page suit, le choix est retenu.
@@ -136,7 +139,7 @@ axe-core (règles wcag2a, wcag2aa, wcag21aa, wcag22aa et best-practice) ne trouv
 ## Limites connues
 
 - Les corrections restent dans le navigateur de la personne : il faut les télécharger et les reporter dans `prepares\verite\`. Le passage à Supabase demande de créer la table, une règle d'accès et une vraie connexion des relecteurs.
-- La proposition de correction passe par GitHub : sans compte, on peut la noter mais pas l'envoyer.
+- Les propositions des visiteurs ne quittent pas le navigateur (démonstration) : une base de données les centralisera à l'hébergement.
 - Environ 80 % des fiches sont placées sur la carte ; les domiciles illisibles, abrégés autrement ou hors de la région restent listés en légende.
 - La position de la ligne sur l'image est estimée d'après son rang sur la page (marges mesurées sur 4 vues : première ligne à 13 %, dernière à 97 %, 21 lignes par page). Sur une page mal cadrée ou à lignes irrégulières, la bande peut être décalée d'une ligne.
 - Sur une fiche corrigée, la recherche utilise encore le nom d'origine (la correction ne change que l'affichage).

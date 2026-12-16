@@ -8,13 +8,13 @@
 <meta name="description" content="Espace de relecture de Plume : corriger et valider les fiches des successions de Montbéliard.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="styles.css?v=13">
+<link rel="stylesheet" href="styles.css?v=14">
 </head>
 <body data-mode="admin">
 <a class="evitement" href="#q">Aller à la recherche</a>
 <header class="barre barre-sombre">
   <div class="conteneur barre-int">
-    <p class="marque"><a href="./">Plume</a></p>
+    <p class="marque"><a href="./"><svg class="plume-icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.5 3.5C13 3.5 8 8 6.8 15.2L6.3 18h2.8c7.3-1.3 11.4-7 11.4-14.5z"/><path d="M3.5 20.5l11-11M9.6 13.6h4.6"/></svg>Plume</a></p>
     <nav aria-label="Sections">
       <ul class="nav">
         <li><a href="#q">Rechercher</a></li>
@@ -25,7 +25,7 @@
     </nav>
   </div>
   <div class="bandeau-relecture">
-    <p class="conteneur"><strong>Mode relecture.</strong> Vous corrigez et validez les fiches ; le public ne voit pas ces boutons. <a href="./">Revenir au site public</a> <button type="button" id="admin-sortir" class="lien-bouton lien-clair">Se déconnecter</button></p>
+    <p class="conteneur"><strong>Mode relecture.</strong> Vous corrigez et validez les fiches ; le public ne voit pas ces boutons. <a href="./">Revenir au site public</a> <button type="button" id="admin-sortir" class="lien-bouton">Se déconnecter</button></p>
   </div>
 </header>
 
@@ -47,11 +47,18 @@
     </details>
   </form>
 
+  <section id="file-propositions" class="file-propositions" aria-labelledby="titre-file">
+    <h2 id="titre-file">Propositions des visiteurs</h2>
+    <p id="file-resume" class="aide"></p>
+    <div id="file-liste" class="file-liste"></div>
+  </section>
+
   <section id="resultats" class="resultats" aria-labelledby="titre-resultats" tabindex="-1">
     <div class="entete-resultats">
       <h2 id="titre-resultats">Résultats</h2>
       <p id="compte" class="compte" role="status" aria-live="polite">Chargement des fiches…</p>
-      <div class="outils">
+    </div>
+    <div class="barre-liste">
         <div class="onglets" role="group" aria-label="Affichage">
           <button type="button" class="onglet" data-vue="fiches" aria-pressed="true">Fiches</button>
           <button type="button" class="onglet" data-vue="registre" aria-pressed="false">Tableau</button>
@@ -65,7 +72,6 @@
         <button type="button" id="export-corr" class="lien-bouton">Télécharger mes corrections</button>
         <button type="button" id="import-corr" class="lien-bouton">Importer des corrections</button>
         <input type="file" id="import-fichier" accept="application/json,.json" hidden>
-      </div>
     </div>
     <div id="filtres" class="filtres" hidden></div>
     <p id="message" class="message" role="status" aria-live="polite"></p>
@@ -76,6 +82,7 @@
     <nav id="pagination" class="pagination" aria-label="Pages de résultats" hidden></nav>
   </section>
 </main>
+<div id="notif" class="notif" role="status" aria-live="polite" hidden></div>
 
 <footer class="pied">
   <div class="conteneur">
@@ -123,6 +130,6 @@
 
 <script src="data/index.js?v=11" defer></script>
 <script src="data/geo.js?v=11" defer></script>
-<script src="app.js?v=13" defer></script>
+<script src="app.js?v=14" defer></script>
 </body>
 </html>
