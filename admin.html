@@ -3,29 +3,29 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Espace de relecture, Original</title>
+<title>Espace de relecture, Plume</title>
 <meta name="robots" content="noindex">
-<meta name="description" content="Espace de relecture d’Original : corriger et valider les fiches des successions de Montbéliard.">
+<meta name="description" content="Espace de relecture de Plume : corriger et valider les fiches des successions de Montbéliard.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="styles.css?v=12">
+<link rel="stylesheet" href="styles.css?v=13">
 </head>
 <body data-mode="admin">
 <a class="evitement" href="#q">Aller à la recherche</a>
 <header class="barre barre-sombre">
   <div class="conteneur barre-int">
-    <p class="marque"><a href="./">Original</a></p>
+    <p class="marque"><a href="./">Plume</a></p>
     <nav aria-label="Sections">
       <ul class="nav">
         <li><a href="#q">Rechercher</a></li>
-        <li><a href="./#methode">La méthode</a></li>
-        <li><a href="./#frise">Les décès</a></li>
-        <li><a href="./#communes">Les communes</a></li>
+        <li><a href="./#/explorer/statistiques">Explorer</a></li>
+        <li><a href="./#/dechiffre">Déchiffre-moi</a></li>
+        <li><a href="./#/plus/registre">Pour aller plus loin</a></li>
       </ul>
     </nav>
   </div>
   <div class="bandeau-relecture">
-    <p class="conteneur"><strong>Mode relecture.</strong> Vous corrigez et validez les fiches ; le public ne voit pas ces boutons. <a href="./">Revenir au site public</a></p>
+    <p class="conteneur"><strong>Mode relecture.</strong> Vous corrigez et validez les fiches ; le public ne voit pas ces boutons. <a href="./">Revenir au site public</a> <button type="button" id="admin-sortir" class="lien-bouton lien-clair">Se déconnecter</button></p>
   </div>
 </header>
 
@@ -54,7 +54,12 @@
       <div class="outils">
         <div class="onglets" role="group" aria-label="Affichage">
           <button type="button" class="onglet" data-vue="fiches" aria-pressed="true">Fiches</button>
-          <button type="button" class="onglet" data-vue="registre" aria-pressed="false">Registre</button>
+          <button type="button" class="onglet" data-vue="registre" aria-pressed="false">Tableau</button>
+          <button type="button" class="onglet" data-vue="grille" aria-pressed="false">Grille</button>
+        </div>
+        <div class="champ champ-par">
+          <label for="par-page">Par page</label>
+          <select id="par-page"><option value="20">20 fiches</option><option value="40">40 fiches</option><option value="80">80 fiches</option></select>
         </div>
         <button type="button" id="export" class="lien-bouton">Exporter en CSV</button>
         <button type="button" id="export-corr" class="lien-bouton">Télécharger mes corrections</button>
@@ -68,13 +73,13 @@
     <div id="liste" class="liste">
       <noscript><p class="etat">Cette recherche a besoin de JavaScript. Les données brutes sont dans <a href="data/index.json">data/index.json</a>.</p></noscript>
     </div>
-    <p id="plus-zone" class="plus-zone" hidden><button type="button" id="plus" class="bouton">Afficher plus de résultats</button></p>
+    <nav id="pagination" class="pagination" aria-label="Pages de résultats" hidden></nav>
   </section>
 </main>
 
 <footer class="pied">
   <div class="conteneur">
-    <p>Espace de relecture d’Original. Transcription automatique par une IA de vision, à vérifier sur l’image. Archives : bureau de l’Enregistrement de Montbéliard, série Q, cote 15Q375. Hackathon PSM 2026.</p>
+    <p>Espace de relecture de Plume. Transcription automatique par une IA de vision, à vérifier sur l’image. Archives : bureau de l’Enregistrement de Montbéliard, série Q, cote 15Q375. Hackathon PSM 2026.</p>
   </div>
 </footer>
 
@@ -95,6 +100,14 @@
   <p id="vis-annonce" class="sr" aria-live="polite"></p>
 </dialog>
 
+<dialog id="fiche-detail" class="fiche-dialogue" aria-labelledby="fd-titre">
+  <div class="tiroir-tete">
+    <h2 id="fd-titre" tabindex="-1">Fiche</h2>
+    <button type="button" class="bouton" id="fd-fermer">Fermer</button>
+  </div>
+  <div class="tiroir-corps" id="fd-corps"></div>
+</dialog>
+
 <dialog id="edition" class="edition" aria-labelledby="ed-titre">
   <form id="ed-form" novalidate>
     <h2 id="ed-titre">Corriger la fiche</h2>
@@ -110,6 +123,6 @@
 
 <script src="data/index.js?v=11" defer></script>
 <script src="data/geo.js?v=11" defer></script>
-<script src="app.js?v=12" defer></script>
+<script src="app.js?v=13" defer></script>
 </body>
 </html>
