@@ -749,3 +749,9 @@ p.marque { display: flex; align-items: center; }
 .leaflet-bar a { border-bottom-color: var(--color-rule); }
 .leaflet-bar a.leaflet-disabled { background: var(--color-paper-2); color: var(--color-muted); }
 .leaflet-bar { border-color: var(--color-card-edge); }
+/* burger : les trois barres se croisent quand le menu est ouvert */
+.burger path { transform-box: view-box; transform-origin: 8px 8px; transition: transform var(--dur-short) var(--ease-out), opacity var(--dur-short) var(--ease-out); }
+.burger[aria-expanded="true"] .b1 { transform: rotate(45deg) translateY(4px); }
+.burger[aria-expanded="true"] .b2 { opacity: 0; }
+.burger[aria-expanded="true"] .b3 { transform: rotate(-45deg) translateY(-4px); }
+@media (prefers-reduced-motion: reduce) { .burger path { transition: none; } }
