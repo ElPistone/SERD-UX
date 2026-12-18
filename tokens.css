@@ -23,7 +23,7 @@
   --color-action: #1f1a17; --color-action-ink: #fffdf8; --color-action-hover: #4a403a;
   --fond-a-verifier: #f3e4c8; --fond-valide: #dcebe1;
   --voile: rgb(31 26 23 / 0.6);
-  --ink-hero: #1f1a17; --hero-texte: #f6f1e7; --hero-doux: #c9bfae; --hero-ligne: #4a403a;
+  --ink-hero: #1f1a17; --hero-plume: #e0897d; --carte-encre: #1f1a17; --carte-cercle: #9b2c2c; /* la carte OpenStreetMap reste claire dans tous les thèmes */ --hero-texte: #f6f1e7; --hero-doux: #c9bfae; --hero-ligne: #4a403a;
   --bande: rgb(155 44 44 / 0.28); --bande-bord: #e0b4a8; --voile-clair: rgb(246 241 231 / 0.06);
   --font-display: "Sentient", Georgia, serif; --font-body: "Hanken Grotesk", system-ui, sans-serif;
   --font-outlier: var(--font-body);
@@ -50,7 +50,7 @@ html.contraste {
   --color-accent: #7a0000; --color-focus: #0000c8; --color-doute: #5c3300; --color-error: #8b0000; --color-success: #004d26;
   --color-action: #000000; --color-action-ink: #ffffff; --color-action-hover: #333333;
   --fond-a-verifier: #ffe08a; --fond-valide: #b8f0cc;
-  --ink-hero: #000000; --hero-texte: #ffffff; --hero-doux: #ffffff; --hero-ligne: #ffffff;
+  --ink-hero: #000000; --hero-plume: #ffffff; --hero-texte: #ffffff; --hero-doux: #ffffff; --hero-ligne: #ffffff;
 }
 html.sombre.contraste {
   --color-paper: #000000; --color-paper-2: #000000; --color-paper-3: #1a1a1a;

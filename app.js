@@ -10,7 +10,6 @@ const CHAMPS = [
 const COLONNES_REGISTRE = [["ligne", "N°"], ["nom", "Nom"], ["prenoms", "Prénoms"], ["profession", "Profession"], ["domicile", "Domicile"], ["age", "Âge"],
   ["date_deces", "Date du décès"], ["etat_civil", "Situation"], ["heritiers", "Héritiers"], ["vue", "Page"], ["statut", "Statut"]];
 const TRIS = { "": "Pertinence", nom: "Nom, de A à Z", "-nom": "Nom, de Z à A", date: "Date du décès, la plus ancienne d’abord", "-date": "Date du décès, la plus récente d’abord", age: "Âge, le plus jeune d’abord", "-age": "Âge, le plus âgé d’abord", commune: "Commune, de A à Z", vue: "Ordre du registre" };
-const DEPOT = "https://github.com/ElPistone/SERD-UX";
 const ETAT_CIVIL = { celibataire: "célibataire", marie: "marié(e)", veuf: "veuf", veuve: "veuve" };
 const STATUTS = { a_verifier: "À vérifier", valide: "Validée", corrige: "Corrigée" };
 const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
@@ -369,7 +368,10 @@ function badge(f) {
 function provenance(f, k) {
   const ia = f.lecture_ia && k in f.lecture_ia ? `<span class="provenance">L’IA avait lu « ${esc(f.lecture_ia[k] ?? "rien")} »</span>` : "";
   const prop = propositions[`${cle(f)}|${k}`];
-  return ia + (prop ? `<span class="provenance proposee">Vous avez proposé « ${esc(prop.valeur)} », en attente de relecture</span>` : "");
+  const etat = !prop || prop.statut === "acceptee" ? ""
+    : prop.statut === "refusee" ? `<span class="provenance">Votre proposition « ${esc(prop.valeur)} » n’a pas été retenue par les relecteurs</span>`
+    : `<span class="provenance proposee">Vous avez proposé « ${esc(prop.valeur)} », en attente de relecture</span>`;
+  return ia + etat;
 }
 const ICONE_CRAYON = `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 13.5l.8-3.2 7.6-7.6 2.4 2.4-7.6 7.6zM9.6 4l2.4 2.4"/></svg>`;
 function boutonProposer(f, k, l) {
@@ -683,13 +685,14 @@ function champEdition(k, l, f) {
   return `<div class="champ"><label for="ed-${k}">${l}${inc}</label>${aide}${ctrl}<p id="err-${k}" class="erreur" hidden></p></div>`;
 }
 
-function ouvrirEdition(id, depuis) {
+function ouvrirEdition(id, depuis, prop = null) {
   const base = fiches.find((x) => cle(x) === id), f = appliquer(base);
-  enEdition = { id, depuis, base, f };
+  enEdition = { id, depuis, base, f, prop };
   $("#ed-titre").textContent = `Relire la fiche, page ${f.source.vue} du registre, ligne ${f.source.ligne ?? "sans numéro"}`;
   $("#ed-champs").innerHTML = CHAMPS.map(([k, l]) => champEdition(k, l, f)).join("")
     + `<div class="champ"><label for="ed-par">Votre nom ou pseudonyme <span aria-hidden="true">*</span></label><input id="ed-par" name="par" type="text" required aria-required="true" autocomplete="nickname" aria-describedby="err-par" value="${esc(localStorage.getItem("serdux-nom") || session()?.nom || "")}"><p id="err-par" class="erreur" hidden></p></div>`;
   $("#edition").showModal();
+  if (prop) { const [, k] = prop.split("|"), el = $(`#ed-${k}`); el.value = propositions[prop].valeur; el.focus(); verifier([k]); }
 }
 
 // vérifie les champs demandés, affiche les messages sous chaque champ, place le focus sur le premier en erreur
@@ -714,7 +717,7 @@ async function sauver(id, c, message) {
 }
 
 async function enregistrerEdition(mode) {
-  const { id, base, f, depuis } = enEdition;
+  const { id, base, f, depuis, prop } = enEdition;
   if (!verifier(mode === "valider" ? ["par"] : [...CHAMPS.map(([k]) => k), "par"])) return;
   const par = $("#ed-par").value.trim();
   localStorage.setItem("serdux-nom", par);
@@ -732,10 +735,11 @@ async function enregistrerEdition(mode) {
   enEdition = null;
   $("#edition").close();
   const avant = appliquer(base), journal = [...(corrections[id]?.historique || []),
-    { par, le, action: corrige ? "corrige" : "valide", champs: Object.fromEntries(changes.filter((k) => (avant[k] ?? null) !== valeurs[k]).map((k) => [k, [avant[k] ?? null, valeurs[k]]])) }];
+    { par, le, action: corrige ? "corrige" : "valide", ...(prop ? { proposition: propositions[prop].par || "un visiteur" } : {}), champs: Object.fromEntries(changes.filter((k) => (avant[k] ?? null) !== valeurs[k]).map((k) => [k, [avant[k] ?? null, valeurs[k]]])) }];
   await sauver(id, { valeurs, incertain, validation: { statut: corrige ? "corrige" : "valide", par, le }, historique: journal },
     corrige ? `Fiche corrigée par ${par} (${changes.length} champ${changes.length > 1 ? "s" : ""}). Elle est enregistrée dans ce navigateur.`
       : `Fiche validée telle quelle par ${par}. Elle est enregistrée dans ce navigateur.`);
+  if (prop) traiter(prop, "acceptee", par);
   (document.querySelector(`[data-corriger="${id}"]`) || depuis)?.focus();
 }
 
@@ -790,7 +794,7 @@ function telecharger(blob, nom) {
 
 (window.FICHES ? Promise.resolve(window.FICHES) : fetch("data/index.json").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }))
   .then(async (data) => {
-    if (ADMIN) Object.assign(corrections, await STOCKAGE.charger().catch(() => ({})));
+    Object.assign(corrections, await STOCKAGE.charger().catch(() => ({}))); // démo : la page publique montre aussi les corrections de ce navigateur
     preparerGeo(window.GEO || await fetch("data/geo.json").then((r) => r.json()).catch(() => null));
     fiches = data.map((f, i) => {
       const mots = norm([f.nom, f.prenoms, f.domicile].join(" ")).split(" ").filter(Boolean);
@@ -914,6 +918,7 @@ function ouvrirProposition(id, k, depuis) {
     <div><dt>Relu par un humain</dt><dd>${v.statut === "a_verifier" ? "pas encore" : `${montre(f[k])}, ${STATUTS[v.statut].toLowerCase()} par ${esc(v.par || "un relecteur")}`}</dd></div></dl>`;
   $("#prop-ligne").innerHTML = f.y_haut != null ? extrait(f, 0, 50, Math.max(0, f.y_haut - 2), Math.min(100, f.y_bas + 2), "La ligne sur le registre, page de gauche") : "";
   $("#prop-valeur").value = "";
+  $("#prop-nom").value = localStorage.getItem("serdux-nom") || session()?.nom || "";
   $("#prop-valeur").removeAttribute("aria-invalid");
   $("#prop-erreur").hidden = true;
   $("#proposition").showModal();
@@ -927,16 +932,12 @@ function envoyerProposition(e) {
   err.textContent = msg; err.hidden = !msg;
   if (msg) { $("#prop-valeur").setAttribute("aria-invalid", "true"); $("#prop-valeur").focus(); return; }
   const qui = $("#prop-nom").value.trim();
-  const titre = `Correction proposée : ${libelle}, page ${f.source.vue} ligne ${f.source.ligne ?? "?"}`;
-  const corps = [`Fiche : ${[f.prenoms, f.nom].filter(Boolean).join(" ")} (registre 15Q375, page ${f.source.vue}, ligne ${f.source.ligne ?? "?"}, clé ${cle(f)})`,
-    `Champ : ${libelle} (${k})`, `Lu par l’IA : ${f.lecture_ia?.[k] ?? f[k] ?? "rien"}`, `Proposition : ${valeur}`, qui ? `Proposé par : ${qui}` : ""].filter(Boolean).join("\n");
-  propositions[`${cle(f)}|${k}`] = { valeur, le: new Date().toISOString().slice(0, 10) };
-  localStorage.setItem("original-propositions", JSON.stringify(propositions));
-  window.open(`${DEPOT}/issues/new?title=${encodeURIComponent(titre)}&body=${encodeURIComponent(corps)}`, "_blank", "noopener");
+  if (qui) localStorage.setItem("serdux-nom", qui);
+  proposer(f, k, valeur, qui, "fiche");
   propEnCours = null;
   $("#proposition").close();
   const y = scrollY; chercher(); scrollTo(0, y);
-  dire(`Merci. Votre proposition pour « ${libelle} » s’est ouverte dans GitHub : validez-la là-bas pour l’envoyer aux relecteurs. Elle reste affichée ici en attente de relecture.`);
+  notifier(`Merci ! Votre proposition pour « ${libelle.toLowerCase()} » est transmise aux relecteurs.`);
   if ($("#fiche-detail")?.open) { ouvrirFiche(cle(f)); return $(`#fiche-detail [data-proposer][data-champ="${k}"]`)?.focus(); }
   (document.querySelector(`[data-proposer="${cle(f)}"][data-champ="${k}"]`) || depuis)?.focus();
 }
@@ -1299,7 +1300,7 @@ function historique(f) {
     `Lue par l’IA sur la page ${f.source.vue} du registre.`,
     doutes.length ? `L’IA a signalé ${doutes.length > 1 ? `${doutes.length} lectures incertaines` : "une lecture incertaine"} : ${doutes.join(", ").toLowerCase()}.` : "L’IA n’a signalé aucune lecture incertaine.",
     ...corriges.map((k) => `${libelle(k)} corrigé : « ${esc(f.lecture_ia[k] ?? "rien")} » devient « ${esc(f[k] ?? "rien")} ».`),
-    ...(f.historique || []).map((h) => `${h.action === "corrige" ? "Corrigée" : "Validée telle quelle"} par ${esc(h.par)}${h.le ? ` le ${dateLisible(h.le)}` : ""}${Object.keys(h.champs || {}).length ? ` : ${Object.entries(h.champs).map(([k, [a, b]]) => `${libelle(k).toLowerCase()} « ${esc(a ?? "rien")} » devient « ${esc(b ?? "rien")} »`).join(", ")}` : ""}.`),
+    ...(f.historique || []).map((h) => `${h.action === "corrige" ? "Corrigée" : h.action === "confirme" ? `Lecture « ${esc(libelle(h.champ || "") || "").toLowerCase()} » confirmée` : "Validée telle quelle"} par ${esc(h.par)}${h.le ? ` le ${dateLisible(h.le)}` : ""}${Object.keys(h.champs || {}).length ? ` : ${Object.entries(h.champs).map(([k, [a, b]]) => `${libelle(k).toLowerCase()} « ${esc(a ?? "rien")} » devient « ${esc(b ?? "rien")} »`).join(", ")}` : ""}${h.proposition ? `, sur la proposition de ${esc(h.proposition)}` : ""}.`),
     ...(!f.historique?.length ? [v.statut === "a_verifier" ? "Pas encore relue par un humain." : `${v.statut === "corrige" ? "Corrigée" : "Validée"} par ${esc(v.par || "un relecteur")}${v.le ? ` le ${dateLisible(v.le)}` : ""}.`] : []),
   ];
   return `<ol class="historique" aria-label="Historique de la fiche">${etapes.map((t, i) => `<li${i >= 2 && !/^Pas encore/.test(t) ? ' class="fait"' : ""}>${t}</li>`).join("")}</ol>`;
@@ -1421,6 +1422,7 @@ function reglages(nom, oui) {
 
 // --- branchements des ajouts ---
 function brancherExtras() {
+  brancherFile();
   brancherPlume();
   document.querySelectorAll("[data-reglage]").forEach((b) => b.addEventListener("click", () => reglages(b.dataset.reglage, b.getAttribute("aria-pressed") !== "true")));
   const menu = $("#acces");
@@ -1540,7 +1542,7 @@ function router(depuisClic = false) {
 // =====================================================================
 // --- Explorer : la période d'abord, puis les statistiques et la carte ---
 // =====================================================================
-const explo = { pret: false, de: null, a: null, b0: null, b1: null };
+const explo = { pret: false, de: null, a: null, b0: null, b1: null, commune: "", communes: [] };
 const entiere = () => explo.de === explo.b0 && explo.a === explo.b1;
 // période entière : toutes les fiches, datées ou non ; période choisie : les décès datés de ces années
 const lotPeriode = () => (entiere() ? fiches : fiches.filter((f) => { const y = annee(f); return y !== null && y >= explo.de && y <= explo.a; })).map(appliquer);
@@ -1558,15 +1560,37 @@ function initExplorer() {
   explo.b0 = explo.de = Math.min(...fortes); explo.b1 = explo.a = Math.max(...fortes);
   $("#explorer-periode").innerHTML = champPlage("explo", "Période des décès", "pde", "pa", explo.b0, explo.b1, "Année de début", "Année de fin", "");
   brancherPlage("explo", "pde", "pa", explo.b0, explo.b1, 1, (de, a) => { explo.de = de; explo.a = a; majExplorer(); });
+  explo.communes = classerCommunes(fiches).filter(([n, l]) => l.length > 1 && /^\p{Lu}/u.test(n) && !n.includes("?")).map(([n]) => n).sort((x, y) => x.localeCompare(y, "fr"));
+  $("#explo-communes").innerHTML = explo.communes.map((n) => `<option value="${esc(n)}"></option>`).join("");
+  const champ = $("#explo-commune"), err = $("#explo-commune-erreur");
+  champ.addEventListener("change", () => {
+    const v = champ.value.trim(), nom = v ? explo.communes.find((n) => norm(n) === norm(v)) : "";
+    const msg = nom === undefined ? `« ${v} » n’est pas une commune du registre. Choisissez-la dans la liste.` : "";
+    err.textContent = msg; err.hidden = !msg; msg ? champ.setAttribute("aria-invalid", "true") : champ.removeAttribute("aria-invalid");
+    if (!msg) choisirCommune(nom);
+  });
+  $("#explo-toutes").addEventListener("click", () => { choisirCommune(""); champ.focus(); });
   majExplorer();
+}
+// les statistiques : la période, et la commune choisie s'il y en a une
+function majStats(lot = lotPeriode()) {
+  const c = explo.commune, ici = c ? lot.filter((f) => communeDe(f) === c) : lot;
+  const [premiere, sesFiches] = c ? ["", []] : classerCommunes(lot)[0] || ["", []];
+  $("#explorer-resume").textContent = `${periodeTexte()}${c ? `, à ${c}` : ""} : ${pluriel(ici.length, "fiche")}${premiere ? `. ${premiere} est la commune la plus présente (${sesFiches.length} fiches)` : ""}.`;
+  $("#stats-phrase").textContent = c ? `${periodeTexte()}, à ${c}, comptées.` : `${periodeTexte()}, comptées. Choisissez une commune en haut de la page pour voir les siennes.`;
+  dessinerFrise();
+  $("#stats-corps").innerHTML = stats(ici);
+}
+function choisirCommune(nom) {
+  explo.commune = nom;
+  $("#explo-commune").value = nom; $("#explo-toutes").hidden = !nom;
+  $("#explo-commune-erreur").hidden = true; $("#explo-commune").removeAttribute("aria-invalid");
+  if (nom && carto.choisie !== nom) detailCommune(nom); // la carte et son panneau suivent
+  majStats();
 }
 function majExplorer() {
   const lot = lotPeriode(), classees = classerCommunes(lot);
-  const [premiere, sesFiches] = classees[0] || ["", []];
-  $("#explorer-resume").textContent = `${periodeTexte()} : ${pluriel(lot.length, "fiche")}${premiere ? `. ${premiere} est la commune la plus présente (${sesFiches.length} fiches)` : ""}.`;
-  $("#stats-phrase").textContent = `${periodeTexte()}, comptées. Chaque commune a aussi les siennes, dans l’onglet Cartographie.`;
-  dessinerFrise();
-  $("#stats-corps").innerHTML = stats(lot);
+  majStats(lot);
   carto.classees = classees; carto.page = 1;
   tableauCommunes();
   if (carto.carte) cartographie();
@@ -1576,7 +1600,7 @@ function majExplorer() {
 // la frise : un mois par barre, sur la période choisie
 function dessinerFrise() {
   const parMois = {}, parAn = {};
-  fiches.forEach((f) => {
+  (explo.commune ? fiches.filter((f) => communeDe(f) === explo.commune) : fiches).forEach((f) => {
     const m = (f.date_deces || "").slice(0, 7);
     if (!/^\d{4}-\d{2}$/.test(m)) return;
     parMois[m] = (parMois[m] || 0) + 1; parAn[m.slice(0, 4)] = (parAn[m.slice(0, 4)] || 0) + 1;
@@ -1585,7 +1609,7 @@ function dessinerFrise() {
   const mois = annees.flatMap((y) => Array.from({ length: 12 }, (_, i) => `${y}-${String(i + 1).padStart(2, "0")}`));
   const nb = (m) => parMois[m] || 0, max = Math.max(1, ...mois.map(nb)), total = mois.reduce((t, m) => t + nb(m), 0);
   const nomMois = (m) => `${MOIS[+m.slice(5) - 1]} ${m.slice(0, 4)}`;
-  $("#frise-resume").textContent = `${total.toLocaleString("fr-FR")} décès datés ${explo.de === explo.a ? `en ${explo.de}` : `entre ${explo.de} et ${explo.a}`}. Chaque barre est un mois ; choisissez une année pour voir ses fiches.`;
+  $("#frise-resume").textContent = `${total.toLocaleString("fr-FR")} décès datés${explo.commune ? ` à ${explo.commune}` : ""} ${explo.de === explo.a ? `en ${explo.de}` : `entre ${explo.de} et ${explo.a}`}. Chaque barre est un mois ; choisissez une année pour voir ses fiches.`;
   const g = $("#frise-graphe");
   g.classList.remove("vu");
   g.style.setProperty("--n", mois.length);
@@ -1685,6 +1709,7 @@ function tableauCommunes() {
 const fichierCarte = (nom) => `images/cartes/${norm(nom).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}.jpg`;
 function detailCommune(nom, focus = false) {
   carto.choisie = nom;
+  if (explo.commune !== nom) { explo.commune = nom; $("#explo-commune").value = nom; $("#explo-toutes").hidden = false; majStats(); } // la commune vaut aussi pour les statistiques
   const lot = lotPeriode().filter((f) => communeDe(f) === nom), c = chiffres(lot);
   carto.marques.forEach((m, n) => m.getElement()?.classList.toggle("choisi", n === nom));
   document.querySelectorAll(".tableau-communes tbody tr").forEach((tr) => tr.classList.toggle("choisie", tr.querySelector("[data-commune]")?.dataset.commune === nom));
@@ -1819,35 +1844,21 @@ function lire(valeur, meme) {
   const [f, k] = motCourant, id = cle(f), pseudo = $("#pseudo")?.value.trim() || "";
   if (pseudo) localStorage.setItem("serdux-nom", pseudo);
   lectures.push({ id, champ: k, valeur, ia: f[k] ?? null, meme, pseudo: pseudo || "Visiteur", le: aujourdhui(), envoyee: false });
-  propositions[`${id}|${k}`] = { valeur, le: aujourdhui() };
   localStorage.setItem("plume-lectures", JSON.stringify(lectures));
-  localStorage.setItem("original-propositions", JSON.stringify(propositions));
-  $("#dechiffre-annonce").textContent = `Merci, lecture « ${valeur} » enregistrée. Mot suivant.`;
+  proposer(f, k, valeur, pseudo, "dechiffre");
+  notifier(`Merci ! Votre lecture « ${valeur} » est transmise aux relecteurs. Voici le mot suivant.`);
   tirerMot(); majProgres();
   $("#dechiffre-saisie")?.focus();
 }
 function majProgres() {
-  const n = lectures.filter((l) => l.le === aujourdhui()).length, attente = lectures.filter((l) => !l.envoyee).length;
+  const n = lectures.filter((l) => l.le === aujourdhui()).length;
   if (!$("#progres-n")) return;
   $("#progres-n").textContent = n;
   const b = $("#progres-barre");
   b.setAttribute("aria-valuenow", Math.min(n, OBJECTIF));
   b.firstElementChild.style.setProperty("--w", Math.min(1, n / OBJECTIF).toFixed(3));
   $("#progres-objectif").textContent = n >= OBJECTIF ? "Objectif du jour atteint : merci !" : `Objectif du jour : ${OBJECTIF} mots, encore ${OBJECTIF - n}.`;
-  $("#progres-reste").textContent = attente ? `${pluriel(attente, "lecture")} en attente d’envoi aux relecteurs.` : lectures.length ? "Toutes vos lectures ont été envoyées." : "Vos lectures restent dans ce navigateur jusqu’à leur envoi.";
-  $("#envoyer-lectures").disabled = !attente;
-}
-// une seule demande GitHub pour un lot de lectures (40 au plus, la limite d'une adresse)
-function envoyerLectures() {
-  const lot = lectures.filter((l) => !l.envoyee).slice(0, 40);
-  if (!lot.length) return;
-  const corps = ["Lectures proposées depuis Déchiffre-moi (registre 15Q375) :", "",
-    ...lot.map((l) => `- ${l.id} ${l.champ} : « ${l.valeur} »${l.meme ? " (même lecture que l’IA)" : ` (l’IA avait lu « ${l.ia ?? "rien"} »)`}, par ${l.pseudo}, le ${l.le}`)].join("\n");
-  window.open(`${DEPOT}/issues/new?title=${encodeURIComponent(`Déchiffre-moi : ${pluriel(lot.length, "lecture")}`)}&body=${encodeURIComponent(corps)}`, "_blank", "noopener");
-  lot.forEach((l) => { l.envoyee = true; });
-  localStorage.setItem("plume-lectures", JSON.stringify(lectures));
-  majProgres();
-  $("#dechiffre-annonce").textContent = "Vos lectures se sont ouvertes dans GitHub : validez la demande là-bas pour les envoyer aux relecteurs.";
+  $("#progres-reste").textContent = lectures.length ? `${pluriel(lectures.length, "lecture")} transmise${lectures.length > 1 ? "s" : ""} aux relecteurs en tout.` : "Chaque lecture part aux relecteurs dès que vous l’envoyez.";
 }
 
 // =====================================================================
@@ -1937,7 +1948,24 @@ function connecter(e) {
 // --- branchements Plume ---
 // =====================================================================
 function brancherPlume() {
-  window.addEventListener("hashchange", () => router(true));
+  window.addEventListener("hashchange", () => { fermerMenu(); router(true); });
+  document.querySelectorAll("a[data-accueil]").forEach((a) => a.addEventListener("click", (e) => {
+    e.preventDefault(); fermerMenu();
+    history.pushState(null, "", location.pathname + "#/");
+    routeCourante = null; chercher(); router(true);
+  }));
+  // menu burger (téléphone) : les onglets et les outils ; sans script, tout reste affiché
+  const barre = $(".barre-sombre .barre-int"), burger = $("#burger");
+  if (burger) {
+    barre.dataset.menu = "ferme";
+    burger.addEventListener("click", () => {
+      const ouvre = barre.dataset.menu === "ferme";
+      barre.dataset.menu = ouvre ? "ouvert" : "ferme"; burger.setAttribute("aria-expanded", String(ouvre));
+      if (ouvre) $("#rubriques a")?.focus();
+    });
+    barre.addEventListener("keydown", (e) => { if (e.key === "Escape" && barre.dataset.menu === "ouvert") { fermerMenu(); burger.focus(); } });
+    $("#rubriques").addEventListener("click", (e) => { if (e.target.closest("a")) fermerMenu(); });
+  }
   router();
   majUtilisateur();
 
@@ -1953,10 +1981,10 @@ function brancherPlume() {
     aller({ q });
   });
   ft?.addEventListener("keydown", (e) => { if (e.key === "Escape" && ft.classList.contains("ouverte")) { ft.classList.remove("ouverte"); $("#loupe-tete").setAttribute("aria-expanded", "false"); $("#loupe-tete").focus(); } });
-  $("#lien-carnet")?.addEventListener("click", (e) => { e.preventDefault(); aller({ carnet: "1" }); });
+  $("#lien-carnet")?.addEventListener("click", (e) => { e.preventDefault(); fermerMenu(); aller({ carnet: "1" }); });
 
   // connexion
-  $("#utilisateur")?.addEventListener("click", (e) => ouvrirConnexion(e.currentTarget));
+  $("#utilisateur")?.addEventListener("click", (e) => { fermerMenu(); ouvrirConnexion($("#burger")?.offsetParent ? $("#burger") : e.currentTarget); });
   $("#cx-form")?.addEventListener("submit", connecter);
   $("#cx-annuler")?.addEventListener("click", () => $("#connexion").close());
   $("#cx-fermer")?.addEventListener("click", () => $("#connexion").close());
@@ -1986,7 +2014,7 @@ function brancherPlume() {
   });
 
   // Explorer
-  $("#frise-graphe")?.addEventListener("click", (e) => { const b = e.target.closest("[data-annee]"); if (b) aller({ de: b.dataset.annee, a: b.dataset.annee }); });
+  $("#frise-graphe")?.addEventListener("click", (e) => { const b = e.target.closest("[data-annee]"); if (b) aller({ de: b.dataset.annee, a: b.dataset.annee, ...(explo.commune ? { commune: explo.commune } : {}) }); });
   $("#carte")?.addEventListener("click", (e) => {
     const v = e.target.closest("[data-voir-commune]");
     if (v) return voirCommune(v.dataset.voirCommune);
@@ -2020,7 +2048,6 @@ function brancherPlume() {
         $("#dechiffre-saisie")?.focus();
       }
     });
-    $("#envoyer-lectures").addEventListener("click", envoyerLectures);
   }
 
   // Registre page par page
@@ -2035,5 +2062,88 @@ function brancherPlume() {
     if (voir) return ouvrirVue(reg.lot.find((f) => cle(f) === voir.dataset.voir), voir);
     const tr = e.target.closest("tr[data-ligne-registre]");
     if (tr) marquerLigne(tr.dataset.ligneRegistre);
+  });
+}
+
+// =====================================================================
+// --- propositions des visiteurs : notification, puis relecture dans l'espace de relecture ---
+// shortcut: tout reste dans ce navigateur (démo), une base de données prendra le relais à l'hébergement
+// =====================================================================
+function proposer(f, k, valeur, par, origine) {
+  propositions[`${cle(f)}|${k}`] = { valeur, le: aujourdhui(), par: par || "", origine, ia: f.lecture_ia && k in f.lecture_ia ? f.lecture_ia[k] : f[k] ?? null, statut: "attente" };
+  localStorage.setItem("original-propositions", JSON.stringify(propositions));
+}
+let minuterieNotif = null;
+function notifier(texte) {
+  const n = $("#notif");
+  if (!n) return dire(texte);
+  n.textContent = texte; n.hidden = false;
+  clearTimeout(minuterieNotif);
+  minuterieNotif = setTimeout(() => { n.hidden = true; }, 6000);
+}
+function fermerMenu() {
+  const barre = $(".barre-sombre .barre-int");
+  if (barre?.dataset.menu === "ouvert") { barre.dataset.menu = "ferme"; $("#burger").setAttribute("aria-expanded", "false"); }
+}
+const enAttente = () => Object.entries(propositions).filter(([, p]) => (p.statut || "attente") === "attente").sort((x, y) => (y[1].le || "").localeCompare(x[1].le || ""));
+function fileAttente() {
+  const zone = $("#file-liste");
+  if (!zone) return;
+  const file = enAttente(), traitees = Object.values(propositions).filter((p) => p.statut && p.statut !== "attente").length;
+  $("#file-resume").textContent = (file.length ? `${pluriel(file.length, "proposition")} en attente` : "Aucune proposition en attente") + (traitees ? `, ${traitees} déjà traitée${traitees > 1 ? "s" : ""}.` : ".");
+  if (!file.length) { zone.innerHTML = `<p class="aide-champ">Les corrections proposées par les visiteurs, depuis une fiche ou depuis Déchiffre-moi, arrivent ici.</p>`; return; }
+  zone.innerHTML = file.map(([cleP, p]) => {
+    const [id, k] = cleP.split("|"), base = fiches.find((x) => cle(x) === id);
+    if (!base) return "";
+    const f = appliquer(base), nom = [f.prenoms, f.nom].filter(Boolean).join(" ") || "Nom illisible", g = GAUCHE.includes(k);
+    const montre = (v) => esc(v == null || v === "" ? "rien" : k === "etat_civil" ? ETAT_CIVIL[v] || v : v);
+    return `<article class="prop-attente" aria-labelledby="pa-${esc(cleP)}">
+      <h3 id="pa-${esc(cleP)}">${esc(nom)}, page ${f.source.vue} ligne ${f.source.ligne ?? "sans numéro"}</h3>
+      <p>Champ « ${libelle(k).toLowerCase()} » : affiché « ${montre(f[k])} », ${esc(p.par || "un visiteur")} propose <strong>« ${esc(p.valeur)} »</strong>.</p>
+      <p class="aide-champ">${p.origine === "dechiffre" ? "Depuis Déchiffre-moi" : "Depuis une fiche"}, le ${dateLisible(p.le)}.</p>
+      ${f.y_haut != null ? extrait(f, g ? 0 : 50, g ? 50 : 100, Math.max(0, f.y_haut - 3), Math.min(100, f.y_bas + 3), `La ligne sur le registre, page de ${g ? "gauche" : "droite"}`) : ""}
+      <div class="prop-actions">
+        <button type="button" class="bouton bouton-plein" data-accepter="${esc(cleP)}">Accepter</button>
+        <button type="button" class="bouton" data-refuser="${esc(cleP)}">Refuser</button>
+        <button type="button" class="lien-bouton" data-detail="${esc(id)}">Voir la fiche</button>
+      </div>
+    </article>`;
+  }).join("");
+}
+function traiter(cleP, statut, par) {
+  Object.assign(propositions[cleP], { statut, traite_par: par, traite_le: aujourdhui() });
+  localStorage.setItem("original-propositions", JSON.stringify(propositions));
+  fileAttente();
+}
+const parRelecteur = () => session()?.nom || localStorage.getItem("serdux-nom") || "Relecteur";
+async function accepter(cleP, bouton) {
+  const p = propositions[cleP], [id, k] = cleP.split("|"), base = fiches.find((x) => cle(x) === id);
+  if (!p || !base) return;
+  const f = appliquer(base), avant = f[k] ?? null;
+  let v = p.valeur;
+  if (k === "age") v = /^\d{1,3}$/.test(v) ? +v : undefined;
+  if (k === "etat_civil") v = Object.keys(ETAT_CIVIL).find((c) => c === norm(v) || norm(ETAT_CIVIL[c]) === norm(v));
+  if (k === "date_deces" && !/^\d{4}-\d{2}-\d{2}$/.test(v)) v = undefined;
+  // une valeur à remettre en forme (âge, situation, date) : le relecteur la reprend dans le formulaire
+  if (v === undefined) return ouvrirEdition(id, bouton, cleP);
+  const par = parRelecteur(), le = aujourdhui(), meme = norm(String(v)) === norm(String(avant ?? ""));
+  const valeurs = Object.fromEntries(CHAMPS.map(([c]) => [c, c === k ? v : f[c] ?? null]));
+  const entree = meme ? { par, le, action: "confirme", champ: k, champs: {}, proposition: p.par || "un visiteur" }
+    : { par, le, action: "corrige", champs: { [k]: [avant, v] }, proposition: p.par || "un visiteur" };
+  const validation = meme && f.validation.statut === "a_verifier" ? f.validation : { statut: meme ? f.validation.statut : "corrige", par, le };
+  await sauver(id, { valeurs, incertain: f.incertain.filter((c) => c !== k), validation, historique: [...(f.historique || []), entree] },
+    meme ? `Lecture confirmée : « ${libelle(k).toLowerCase()} » n’est plus incertain.` : `Proposition acceptée : la fiche est corrigée (${libelle(k).toLowerCase()}).`);
+  traiter(cleP, "acceptee", par);
+  ($("#file-liste [data-accepter]") || $("#titre-file"))?.focus();
+}
+function brancherFile() {
+  if (!ADMIN || !$("#file-liste")) return;
+  $("#titre-file").tabIndex = -1;
+  fileAttente();
+  $("#file-liste").addEventListener("click", (e) => {
+    const ok = e.target.closest("[data-accepter]"), non = e.target.closest("[data-refuser]"), det = e.target.closest("[data-detail]");
+    if (ok) accepter(ok.dataset.accepter, ok);
+    if (non) { traiter(non.dataset.refuser, "refusee", parRelecteur()); dire("Proposition refusée. La fiche ne change pas."); ($("#file-liste [data-refuser]") || $("#titre-file")).focus(); }
+    if (det) ouvrirFiche(det.dataset.detail, det);
   });
 }

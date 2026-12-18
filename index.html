@@ -8,16 +8,17 @@
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="styles.css?v=13">
+<link rel="stylesheet" href="styles.css?v=16">
 </head>
 <body class="public">
 <a class="evitement" href="#contenu">Aller au contenu</a>
 <header class="barre barre-sombre">
   <div class="conteneur barre-int">
-    <p class="marque"><a href="#/">Plume</a></p>
-    <nav aria-label="Rubriques" class="rubriques">
+    <p class="marque"><a href="#/" data-accueil><svg class="plume-icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.5 3.5C13 3.5 8 8 6.8 15.2L6.3 18h2.8c7.3-1.3 11.4-7 11.4-14.5z"/><path d="M3.5 20.5l11-11M9.6 13.6h4.6"/></svg>Plume</a></p>
+    <button type="button" id="burger" class="outil burger" aria-expanded="false" aria-controls="rubriques outils-menu"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path class="b1" d="M2 4h12"/><path class="b2" d="M2 8h12"/><path class="b3" d="M2 12h12"/></svg><span class="sr">Menu</span></button>
+    <nav aria-label="Rubriques" class="rubriques" id="rubriques">
       <ul class="nav">
-        <li><a href="#/" data-page="accueil">Accueil</a></li>
+        <li><a href="#/" data-page="accueil" data-accueil>Accueil</a></li>
         <li><a href="#/explorer/statistiques" data-page="explorer">Explorer</a></li>
         <li><a href="#/dechiffre" data-page="dechiffre">Déchiffre-moi</a></li>
         <li><a href="#/plus/registre" data-page="plus">Pour aller plus loin</a></li>
@@ -26,12 +27,13 @@
     <div class="outils-tete">
       <form id="recherche-tete" class="recherche-tete" role="search" aria-label="Recherche rapide">
         <label for="q-tete" class="sr">Rechercher une personne : nom, prénom ou commune</label>
-        <input id="q-tete" type="search" autocomplete="off" spellcheck="false" placeholder="Rechercher une personne">
+        <input id="q-tete" type="search" autocomplete="off" spellcheck="false" placeholder="Rechercher">
         <button type="submit" id="loupe-tete" class="outil" aria-expanded="false"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4L14 14"/></svg><span class="sr">Rechercher une personne</span></button>
       </form>
-      <a href="?carnet=1#/" id="lien-carnet" class="outil"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="3" y="1.5" width="10" height="13" rx="1"/><path d="M5.5 1.5v13M1.8 4.5h2.4M1.8 8h2.4M1.8 11.5h2.4"/></svg><span class="sr">Mon carnet</span><span id="carnet-n" class="outil-n"></span></a>
+      <div class="outils-menu" id="outils-menu">
+      <a href="?carnet=1#/" id="lien-carnet" class="outil"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="3" y="1.5" width="10" height="13" rx="1"/><path d="M5.5 1.5v13M1.8 4.5h2.4M1.8 8h2.4M1.8 11.5h2.4"/></svg><span class="outil-libelle">Mon carnet</span><span id="carnet-n" class="outil-n"></span></a>
       <details class="acces" id="acces">
-        <summary class="outil"><span aria-hidden="true" class="outil-aa">Aa</span><span class="sr">Affichage et accessibilité</span></summary>
+        <summary class="outil"><span aria-hidden="true" class="outil-aa">Aa</span><span class="outil-libelle">Affichage et accessibilité</span></summary>
         <div class="acces-menu" role="group" aria-label="Réglages d’affichage">
           <button type="button" id="taille" class="acces-choix" aria-pressed="false">Gros caractères</button>
           <button type="button" class="acces-choix" data-reglage="sombre" aria-pressed="false">Mode sombre</button>
@@ -40,6 +42,7 @@
         </div>
       </details>
       <button type="button" id="utilisateur" class="outil outil-texte"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="5.5" r="3"/><path d="M2.5 14.5c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5"/></svg><span id="utilisateur-nom">Connexion</span></button>
+      </div>
     </div>
   </div>
 </header>
@@ -159,7 +162,19 @@
         <a href="#/explorer/statistiques" data-sous="statistiques">Statistiques</a>
         <a href="#/explorer/cartographie" data-sous="cartographie">Cartographie</a>
       </nav>
-      <div id="explorer-periode" class="explorer-periode"></div>
+      <div class="explorer-choix">
+        <div id="explorer-periode" class="explorer-periode"></div>
+        <div class="explorer-commune">
+          <label for="explo-commune">Commune</label>
+          <div class="champ-ligne">
+            <input id="explo-commune" type="text" list="explo-communes" autocomplete="off" spellcheck="false" placeholder="Toutes les communes" aria-describedby="explo-commune-aide explo-commune-erreur">
+            <button type="button" id="explo-toutes" class="bouton" hidden>Toutes les communes</button>
+          </div>
+          <p id="explo-commune-aide" class="aide-champ">Montbéliard, Bart, Audincourt… Vide : toutes les communes.</p>
+          <p id="explo-commune-erreur" class="erreur" hidden></p>
+          <datalist id="explo-communes"></datalist>
+        </div>
+      </div>
     </div>
 
     <div class="sous-page" data-sous="statistiques">
@@ -212,7 +227,6 @@
             <input id="pseudo" type="text" autocomplete="nickname" placeholder="Visiteur">
           </div>
           <p id="progres-reste" class="aide-champ"></p>
-          <p><button type="button" id="envoyer-lectures" class="bouton" disabled>Envoyer mes lectures aux relecteurs</button></p>
         </aside>
       </div>
     </section>
@@ -327,10 +341,11 @@
     </div>
   </div>
 </main>
+<div id="notif" class="notif" role="status" aria-live="polite" hidden></div>
 
 <footer class="pied">
   <div class="conteneur pied-grille">
-    <p class="marque">Plume</p>
+    <p class="marque"><svg class="plume-icone" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.5 3.5C13 3.5 8 8 6.8 15.2L6.3 18h2.8c7.3-1.3 11.4-7 11.4-14.5z"/><path d="M3.5 20.5l11-11M9.6 13.6h4.6"/></svg>Plume</p>
     <p>Transcription automatique par une IA de vision, à vérifier sur l’image. Archives : bureau de l’Enregistrement de Montbéliard, série Q, cote 15Q375. Fond de carte © les contributeurs d’OpenStreetMap. Hackathon PSM 2026.</p>
     <p><a href="admin.html">Espace de relecture (sur connexion)</a></p>
   </div>
@@ -405,7 +420,7 @@
       <label for="prop-nom">Votre nom ou pseudonyme (facultatif)</label>
       <input id="prop-nom" type="text" autocomplete="nickname">
     </div>
-    <p class="aide-champ">Votre proposition s’ouvre dans un ticket GitHub (un compte gratuit est nécessaire) pour qu’un relecteur la valide. La fiche ne change qu’après cette relecture.</p>
+    <p class="aide-champ">Votre proposition part aux relecteurs de Plume. La fiche ne change qu’après leur relecture.</p>
     <div class="ed-actions">
       <button type="button" id="prop-annuler" class="lien-bouton">Annuler</button>
       <button type="submit" class="bouton bouton-plein">Envoyer la proposition</button>
@@ -416,6 +431,6 @@
 <script src="vendor/leaflet/leaflet.js" defer></script>
 <script src="data/index.js?v=11" defer></script>
 <script src="data/geo.js?v=11" defer></script>
-<script src="app.js?v=13" defer></script>
+<script src="app.js?v=16" defer></script>
 </body>
 </html>
